@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Description>Zero-dependency core SDK for parametric SCADA vector symbols, Siemens WinCC .svghmi compilation and XSD linting, RTPU expression evaluation, pure-C# MS-EMF export, and Git-friendly symbol vaults.</Description>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,89 @@
+# ScadaGraphics.Studio
+
+[![Build & Test](https://github.com/ihsanyamak/ScadaGraphics.Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/ihsanyamak/ScadaGraphics.Studio/actions/workflows/ci.yml)
+[![Avalonia 12](https://img.shields.io/badge/Avalonia%20UI-12.1-8B44AC)](https://avaloniaui.net/)
+[![.NET 8 / 10](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+Offline, cross-platform **SCADA Vector Symbol Generator, Siemens WinCC `.svghmi` Simulator/Linter, and Git-Friendly Symbol Library Vault** built for automation engineers working with **Siemens WinCC Unified (V16–V20+)**, **WinCC RT Professional (V15–V20)**, **WinCC Classic (V7.5 SP2 / V8.0)**, **Classic Citect SCADA (7.10 / 7.50 / 2016)**, and **Ignition Perspective / Web SCADA**.
+
+![ScadaGraphics.Studio Parametric Symbol Catalog Preview](docs/catalog-preview.png)
+
+## Why This Tool Exists
+
+Industrial HMI projects repeatedly hit two bottlenecks:
+1. **Graphics production & `.svghmi` compliance:** Built-in legacy SCADA symbol archives mix decades-old `.wmf`/`.bmp` styles; hand-authoring dynamic Siemens `.svghmi` XML or cleaning Inkscape/Illustrator exports to pass TIA Portal `svghmi.xsd` validation (`<style>`, `class`, `<script>`, `<foreignObject>`, SMIL, forbidden `<fe*>` filters, `tspan/@dx`) wastes engineering hours.
+2. **Multi-SCADA state matrices & Citect transparency halos:** WinCC RT Professional V20 supports dynamic `.svghmi` widgets on screens (*Tools → Dynamic widgets*), yet maps `Enum` parameters to plain strings and cannot expose dynamic SVG properties directly on Faceplate interfaces. Meanwhile, Classic Citect Graphics Builder (7.10–2016) lacks PNG alpha-channel compositing, so anti-aliased transparent PNGs leave visible fringe halos after *Swap Colors → Transparent*.
+
+**ScadaGraphics.Studio** maintains one clean parametric Vector IR + Git-friendly JSON vault and compiles directly to every required SCADA format from a single source.
+
+## Supported SCADA Targets
+
+| SCADA Target | Emitted Artifacts | Dynamic / Multi-State Mechanism | Deployment Layout |
+| :--- | :--- | :--- | :--- |
+| **WinCC Unified (TIA V16–V20+)** | `.svghmi`, `.svg`, `.png` | Native `.svghmi` (`hmi-bind:*`, `<hmi:paramDef>`, HSV converters) | `UserFiles/SvgControls/<Category>/*.svghmi` |
+| **WinCC RT Professional V20** | `.svghmi` + static `.svg`/`.emf`/`.png` + Graphic Lists | Dynamic widgets on screens + static Graphic List sets for Faceplates | `DynamicWidgets/` + `FaceplateGraphics/` + `graphic-lists.{csv,json,md}` |
+| **WinCC RT Prof (V15.1–V18) & Comfort** | `.svg`, `.emf`, `.png` + Graphic List tables | Multi-state Graphic Lists (`0=Stopped` … `5=Bypass` × `0°/90°/180°/270°`) | `MyGraphics/<Category>/<Symbol>/` (*My graphics folder → Link*) |
+| **WinCC Classic (V7.5 SP2 / V8.0)** | `.svghmi`, `.svg`, `.emf`, `.png` | `GraCS\SVGLibrary\` dynamic SVG or Status Display | `GraCS/SVGLibrary/` + `GraCS/Symbols/` |
+| **Classic Citect SCADA (7.10 / 7.50 / 2016)** | Pure vector `.emf` + **non-AA chroma-key / matte `.bmp`** + `import-citect.vbs` | Symbol Sets & Genies with zero edge-halo transparency | `CitectSymbols/<Category>/<Symbol>/` + `IGraphicsBuilder2` script |
+| **Ignition Perspective / Web SCADA** | Clean semantic-`id` `.svg` | Standard SVG element `id` bindings | `svg/<Category>/<Symbol>.svg` |
+
+## Architecture & Projects
+
+| Project | Target | Dependencies | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `src/ScadaGraphics.Core` | `net8.0;net10.0` | **Zero NuGet dependencies** | Vector IR, 42 parametric industrial generators, Theme engine (`ISA-101`, `Classic WinCC`, `Dark Control Room`, custom `theme.json`), `.svghmi` compiler (`svg14`/`svg18`/`svg19`), Portal V20 `svghmi.xsd`-grounded linter & CSS-inlining auto-sanitizer, RTPU expression evaluator (including HSV `Darker`/`Lighter`/`Illuminate`), pure-C# MS-EMF binary writer, Git-friendly symbol vault, and multi-SCADA packager. |
+| `src/ScadaGraphics.Rendering.Skia` | `net8.0;net10.0` | `Svg.Skia 5.1.1`, `SkiaSharp 3.119.4` (+ Linux `NoDependencies`) | 1x/2x/4x HiDPI `.png` renderer, Avalonia preview bitmaps, and pure-C# 24-bit Windows DIB `.bmp` encoder with binary alpha-threshold unpremultiplied non-AA chroma-keying (zero fringe/halo) and matte compositing. |
+| `src/ScadaGraphics.Cli` | `net10.0` | Core + Rendering.Skia | Headless CLI (`list`, `generate`, `lint --fix`, `vault init|list|import`, `build --pack`) for batch generation and CI validation. |
+| `src/ScadaGraphics.Studio` | `net10.0` | `Avalonia 12.1.4`, `CommunityToolkit.Mvvm` | 3-pane desktop workbench: Vault Explorer & drag-and-drop import, Live `.svghmi` RTPU Simulator & 6×4 State×Rotation Matrix, Citect non-AA BMP preview toggle, Parameter/XML editor, live RTPU expression tester, and Siemens XSD linter with 1-click Auto-Fix and Deploy. |
+| `tests/ScadaGraphics.Tests` | `net10.0` | `xUnit 2.9.3` | Automated verification across all 42 generators, Portal V20 HSV & RTPU semantics, XSD linter/sanitizer rules, binary MS-EMF record validation, pixel-level Citect chroma-key zero-halo tests, vault round-trip, all 6 SCADA export targets, and CLI flows. |
+
+## Built-In Parametric Equipment Catalog (42 Original Symbols)
+
+- **Bulk Material & Process (12):** `silo-conical`, `silo-flat`, `bunker-hopper`, `weigh-hopper`, `bucket-elevator`, `screw-conveyor`, `belt-conveyor`, `chain-conveyor`, `industrial-mixer`, `cyclone-separator`, `jet-pulse-filter`, `vibrating-screen`.
+- **Fluids, Rotating & Mechanical (14):** `centrifugal-pump`, `positive-displacement-pump`, `centrifugal-fan`, `axial-fan`, `electric-motor`, `geared-motor`, `motorized-slide-gate`, `butterfly-damper`, `diverter-2way`, `diverter-3way`, `control-valve-pneumatic`, `control-valve-motorized`, `check-valve`, `storage-tank`.
+- **Thermal & Process Vessels (4):** `heat-exchanger-shell`, `heat-exchanger-plate`, `rotary-airlock`, `compressor-screw`.
+- **Electrical, ISA-5.1 Instrumentation & Piping (12):** `isa-instrument-pressure` (`PT`), `isa-instrument-temperature` (`TT`), `isa-instrument-flow` (`FT`), `isa-instrument-level` (`LT`), `isa-instrument-weight` (`WT`), `circuit-breaker`, `contactor-relay`, `vfd-drive`, `pipe-straight`, `pipe-elbow-90`, `pipe-tee`, `flow-arrow-badge`.
+
+Every parametric symbol implements standard `State` (`0..5`), `Rotation` (`0/90/180/270`), `Label`, and equipment-specific bindings (`FillLevel`, `Position`, `ActivePath`, `ProcessValue`), upright ISA-101 redundant shape badges (Fault diamond, Warning triangle, Manual `M` square, Bypass `B` hexagon), and HSV `Converter.Lighter` / `Converter.Darker` shading.
+
+## Quick Start
+
+### Launch Desktop Studio
+```bash
+git clone https://github.com/ihsanyamak/ScadaGraphics.Studio.git
+cd ScadaGraphics.Studio
+dotnet run --project src/ScadaGraphics.Studio
+```
+
+### Headless CLI Examples
+```bash
+# List all 42 built-in industrial generators
+dotnet run --project src/ScadaGraphics.Cli -- list
+
+# Generate a WinCC Unified / RT Prof V20 .svghmi widget (ISA-101 theme)
+dotnet run --project src/ScadaGraphics.Cli -- generate silo-conical --theme isa101 --out out/silo.svghmi
+
+# Generate a pure-C# vector .emf and a halo-free Classic Citect chroma-key .bmp
+dotnet run --project src/ScadaGraphics.Cli -- generate centrifugal-pump --state 1 --rotation 90 --out out/pump.emf
+dotnet run --project src/ScadaGraphics.Cli -- generate centrifugal-pump --state 2 --format bmp-chroma --size 128 --out out/pump_fault.bmp
+
+# Validate an external Inkscape/Illustrator SVG against Siemens Portal V20 svghmi.xsd and auto-fix it
+dotnet run --project src/ScadaGraphics.Cli -- lint raw_drawing.svg --widget --fix --out clean_widget.svghmi
+
+# Initialize a Git-friendly symbol vault and build a multi-SCADA project pack
+dotnet run --project src/ScadaGraphics.Cli -- vault init ./my-vault --name "Plant Library"
+dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target wincc-rtprof --out ./dist/rtprof
+dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target citect --citect-mode chroma --out ./dist/citect
+```
+
+## Build & Test
+
+```bash
+dotnet build --configuration Release
+dotnet test --configuration Release --no-build --verbosity normal
+```
+
+## Author
+
+Built by **[İhsan Yamak](https://github.com/ihsanyamak)** — Automation & Industrial Software Engineer.

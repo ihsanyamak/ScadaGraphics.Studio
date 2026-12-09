@@ -1,0 +1,154 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using ScadaGraphics.Studio.ViewModels;
+
+namespace ScadaGraphics.Studio.Views;
+
+public sealed partial class MainWindow : Window
+{
+    public MainWindow()
+    {
+        InitializeComponent();
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = e.DataTransfer.TryGetFiles() is { Length: > 0 }
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IStorageItem[]? items = e.DataTransfer.TryGetFiles();
+        if (items is null || items.Length == 0) return;
+
+        var paths = items
+            .Select(i => i.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToList();
+
+        if (paths.Count > 0)
+            ViewModel.ImportExternalFiles(paths);
+    }
+
+    private async void OnOpenVaultClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Open Existing SCADA Symbol Vault Folder",
+            AllowMultiple = false
+        });
+        string? path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { ViewModel.LoadVaultDirectory(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Open vault failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnNewVaultClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Folder to Initialize New SCADA Symbol Vault",
+            AllowMultiple = false
+        });
+        string? path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { ViewModel.InitializeNewVaultDirectory(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Init vault failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnImportFileClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import External .svg or .svghmi Graphics",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("SVG / WinCC SVGHMI") { Patterns = ["*.svg", "*.svghmi"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+        if (paths.Count > 0)
+            ViewModel.ImportExternalFiles(paths);
+    }
+
+    private async void OnLoadThemeClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Load Custom SCADA Theme (theme.json)",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("SCADA Theme JSON") { Patterns = ["*.json"] }
+            ]
+        });
+
+        string? path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { ViewModel.LoadCustomThemeFile(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Theme load failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnExportSymbolClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Target SCADA Export / TIA Portal Project Folder",
+            AllowMultiple = false
+        });
+        string? path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { await ViewModel.ExportCurrentSymbolAsync(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Export failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnExportPackClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Target Folder to Deploy SCADA Project Pack",
+            AllowMultiple = false
+        });
+        string? path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { await ViewModel.ExportSelectedPackAsync(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Deploy failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnCopyXmlClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null || Clipboard is null) return;
+        await Clipboard.SetTextAsync(ViewModel.SvgHmiXml);
+        ViewModel.StatusMessage = "Copied .svghmi XML to clipboard.";
+    }
+}

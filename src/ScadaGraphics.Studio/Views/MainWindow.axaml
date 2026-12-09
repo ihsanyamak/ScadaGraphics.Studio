@@ -1,0 +1,319 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ScadaGraphics.Studio.ViewModels"
+        xmlns:vault="using:ScadaGraphics.Core.Vault"
+        xmlns:svg="using:ScadaGraphics.Core.SvgHmi"
+        xmlns:themes="using:ScadaGraphics.Core.Themes"
+        x:Class="ScadaGraphics.Studio.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="ScadaGraphics.Studio — Multi-SCADA Vector Generator, .svghmi Simulator &amp; Symbol Vault"
+        Width="1480" Height="900" MinWidth="1120" MinHeight="680"
+        Background="#0F141B"
+        DragDrop.AllowDrop="True">
+
+  <DockPanel>
+    <!-- Top Workbench Toolbar -->
+    <Border DockPanel.Dock="Top" Background="#161D27" BorderBrush="#273244" BorderThickness="0,0,0,1" Padding="10,7">
+      <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Classes="toolbar" Content="Open Vault" Click="OnOpenVaultClick" />
+          <Button Classes="toolbar" Content="New Vault" Click="OnNewVaultClick" />
+          <Button Classes="toolbar" Content="Import .svg/.svghmi" Click="OnImportFileClick" />
+          <Button Classes="toolbar" Content="Clone Variant" Command="{Binding CloneVariantCommand}" />
+          <Border Width="1" Background="#2E3B4E" Margin="4,2" />
+          <TextBlock Text="Theme:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" />
+          <ComboBox Width="195" ItemsSource="{Binding AvailableThemes}" SelectedItem="{Binding SelectedTheme}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="themes:ScadaTheme">
+                <TextBlock Text="{Binding Name}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Classes="toolbar" Content="Load theme.json" Click="OnLoadThemeClick" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="SCADA Target:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" />
+          <ComboBox Width="250" ItemsSource="{Binding ScadaTargets}" SelectedItem="{Binding SelectedTarget}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:ScadaTargetOption">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Classes="toolbar" Content="Export Symbol" Click="OnExportSymbolClick" />
+          <Button Classes="accent" Content="Deploy Pack" Click="OnExportPackClick" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Bottom Status Bar -->
+    <Border DockPanel.Dock="Bottom" Background="#131922" BorderBrush="#273244" BorderThickness="0,1,0,0" Padding="12,5">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="11.5" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="{Binding VaultPath, StringFormat='Vault: {0}'}" FontSize="11" Foreground="#64748B" Margin="14,0" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Text="{Binding RenderTimingText, StringFormat='Render: {0}'}" FontSize="11" Foreground="#94A3B8" Margin="10,0" VerticalAlignment="Center" />
+        <Border Grid.Column="3" Background="{Binding LintBadgeBrush}" CornerRadius="3" Padding="8,2">
+          <TextBlock Text="{Binding LintSummaryText}" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFFF" />
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- Main 3-Pane Industrial Workbench -->
+    <Grid ColumnDefinitions="285,4,*,4,420">
+
+      <!-- LEFT PANE: Symbol Vault Explorer & Project Packs -->
+      <Border Grid.Column="0" Background="#131A24" BorderBrush="#243041" BorderThickness="0,0,1,0" Padding="10">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,145">
+          <TextBlock Grid.Row="0" Classes="section-title" Text="SYMBOL VAULT EXPLORER" Margin="0,0,0,6" />
+          <TextBox Grid.Row="1" PlaceholderText="Search equipment, tag, ISA-5.1..." Text="{Binding SearchQuery}" Margin="0,0,0,6" />
+          <ComboBox Grid.Row="2" HorizontalAlignment="Stretch" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}" Margin="0,0,0,8" />
+
+          <ListBox Grid.Row="3" ItemsSource="{Binding FilteredSymbols}" SelectedItem="{Binding SelectedSymbol}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vault:VaultSymbolEntry">
+                <StackPanel Spacing="2" Margin="2,3">
+                  <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="12.5" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="{Binding Id}" FontSize="10.5" Foreground="#60A5FA" />
+                    <TextBlock Text="·" FontSize="10.5" Foreground="#475569" />
+                    <TextBlock Text="{Binding Standard}" FontSize="10.5" Foreground="#94A3B8" />
+                  </StackPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <TextBlock Grid.Row="4" Classes="section-title" Text="PROJECT EXPORT PACKS" Margin="0,10,0,6" />
+          <Border Grid.Row="5" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4" Padding="6">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Bottom" Text="Tip: Drop external .svg/.svghmi files anywhere to import &amp; auto-sanitize." FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="2,6,2,0" />
+              <ListBox ItemsSource="{Binding VaultPacks}" SelectedItem="{Binding SelectedPack}" Background="Transparent">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vault:ProjectExportPack">
+                    <StackPanel Spacing="1">
+                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" />
+                      <TextBlock Text="{Binding PackId}" FontSize="10.5" Foreground="#94A3B8" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="1" Background="#1F2937" ResizeDirection="Columns" />
+
+      <!-- CENTER PANE: Live .svghmi RTPU Simulator & State x Rotation Matrix -->
+      <Border Grid.Column="2" Background="#0F141B" Padding="10">
+        <TabControl SelectedIndex="{Binding SelectedCenterTabIndex}">
+
+          <!-- TAB 1: Live RTPU Simulator -->
+          <TabItem Header="Live .svghmi Simulator">
+            <Grid RowDefinitions="Auto,*,Auto" Margin="0,8,0,0">
+              <!-- State & Rotation Quick Bar -->
+              <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+                <StackPanel Spacing="8">
+                  <WrapPanel Orientation="Horizontal">
+                    <TextBlock Text="State:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,8,4" />
+                    <Button Classes="chip" Content="0 Stopped" Command="{Binding SetStateCommand}" CommandParameter="0" Margin="0,0,4,4" />
+                    <Button Classes="chip" Content="1 Running" Command="{Binding SetStateCommand}" CommandParameter="1" Margin="0,0,4,4" />
+                    <Button Classes="chip" Content="2 Fault" Command="{Binding SetStateCommand}" CommandParameter="2" Margin="0,0,4,4" />
+                    <Button Classes="chip" Content="3 Warning" Command="{Binding SetStateCommand}" CommandParameter="3" Margin="0,0,4,4" />
+                    <Button Classes="chip" Content="4 Manual" Command="{Binding SetStateCommand}" CommandParameter="4" Margin="0,0,4,4" />
+                    <Button Classes="chip" Content="5 Bypass" Command="{Binding SetStateCommand}" CommandParameter="5" Margin="0,0,12,4" />
+
+                    <TextBlock Text="Rotation:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,6,4" />
+                    <Button Classes="chip" Content="0°" Command="{Binding SetRotationCommand}" CommandParameter="0" Margin="0,0,3,4" />
+                    <Button Classes="chip" Content="90°" Command="{Binding SetRotationCommand}" CommandParameter="90" Margin="0,0,3,4" />
+                    <Button Classes="chip" Content="180°" Command="{Binding SetRotationCommand}" CommandParameter="180" Margin="0,0,3,4" />
+                    <Button Classes="chip" Content="270°" Command="{Binding SetRotationCommand}" CommandParameter="270" Margin="0,0,12,4" />
+
+                    <TextBlock Text="Path:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,6,4" />
+                    <Button Classes="chip" Content="0" Command="{Binding SetActivePathCommand}" CommandParameter="0" Margin="0,0,3,4" />
+                    <Button Classes="chip" Content="1" Command="{Binding SetActivePathCommand}" CommandParameter="1" Margin="0,0,3,4" />
+                    <Button Classes="chip" Content="2" Command="{Binding SetActivePathCommand}" CommandParameter="2" Margin="0,0,0,4" />
+                  </WrapPanel>
+
+                  <Grid ColumnDefinitions="Auto,140,Auto,140,Auto,100,Auto,80" VerticalAlignment="Center">
+                    <TextBlock Grid.Column="0" Text="Fill %:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding FillLevel}" Margin="0,0,14,0" />
+
+                    <TextBlock Grid.Column="2" Text="Gate/Valve %:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                    <Slider Grid.Column="3" Minimum="0" Maximum="100" Value="{Binding Position}" Margin="0,0,14,0" />
+
+                    <TextBlock Grid.Column="4" Text="Label:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                    <TextBox Grid.Column="5" Text="{Binding EquipmentLabel}" FontSize="11.5" Margin="0,0,12,0" />
+
+                    <TextBlock Grid.Column="6" Text="PV:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                    <TextBox Grid.Column="7" Text="{Binding ProcessValue}" FontSize="11.5" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- Live Rendered Canvas -->
+              <Border Grid.Row="1" Background="{Binding CanvasBackgroundBrush}" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                <Grid>
+                  <Image Source="{Binding PreviewBitmap}" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Border Background="#CC0F172A" CornerRadius="4" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10">
+                    <TextBlock FontSize="11" Foreground="#E2E8F0">
+                      <Run Text="{Binding SelectedSymbol.DisplayName}" FontWeight="Bold" />
+                      <Run Text="  ·  State: " Foreground="#94A3B8" />
+                      <Run Text="{Binding SelectedState}" />
+                      <Run Text="  ·  Rot: " Foreground="#94A3B8" />
+                      <Run Text="{Binding SelectedRotation}" /><Run Text="°" />
+                    </TextBlock>
+                  </Border>
+                </Grid>
+              </Border>
+
+              <!-- Canvas Background Tester & Citect Preview Controls -->
+              <Border Grid.Row="2" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,10,0,0">
+                <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <TextBlock Text="Canvas BG:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" />
+                    <Button Classes="chip" Content="WinCC Gray" Command="{Binding SetCanvasBackgroundCommand}" CommandParameter="#C0C0C0" />
+                    <Button Classes="chip" Content="ISA-101" Command="{Binding SetCanvasBackgroundCommand}" CommandParameter="#D6DCE2" />
+                    <Button Classes="chip" Content="Dark Room" Command="{Binding SetCanvasBackgroundCommand}" CommandParameter="#1E242B" />
+                    <Button Classes="chip" Content="White" Command="{Binding SetCanvasBackgroundCommand}" CommandParameter="#FFFFFF" />
+                    <CheckBox Content="Citect Non-AA Chroma-Key BMP Preview" IsChecked="{Binding PreviewCitectNonAaBmp}" FontSize="11.5" Margin="8,0,0,0" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="Zoom:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" />
+                    <Button Classes="chip" Content="1x" Command="{Binding SetZoomCommand}" CommandParameter="1" />
+                    <Button Classes="chip" Content="2x" Command="{Binding SetZoomCommand}" CommandParameter="2" />
+                    <Button Classes="chip" Content="3x" Command="{Binding SetZoomCommand}" CommandParameter="3" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </Grid>
+          </TabItem>
+
+          <!-- TAB 2: State x Rotation Matrix Preview (6 x 4 = 24 live renders) -->
+          <TabItem Header="State × Rotation Matrix (6×4)">
+            <DockPanel Margin="0,8,0,0">
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                <Button Classes="toolbar" Content="Refresh 24-Tile Matrix" Command="{Binding RefreshMatrixCommand}" />
+                <TextBlock Text="{Binding SelectedTarget.DeployHint, StringFormat='Deploy layout: {0}'}" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" />
+              </StackPanel>
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding MatrixTiles}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:MatrixTileItem">
+                      <Border Background="#161E29" BorderBrush="#2A3648" BorderThickness="1" CornerRadius="6" Padding="6" Margin="4" Width="116">
+                        <StackPanel Spacing="4" HorizontalAlignment="Center">
+                          <Image Source="{Binding Bitmap}" Width="92" Height="92" Stretch="Uniform" />
+                          <TextBlock Text="{Binding Caption}" FontSize="10.5" Foreground="#CBD5E1" HorizontalAlignment="Center" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </TabItem>
+        </TabControl>
+      </Border>
+
+      <GridSplitter Grid.Column="3" Background="#1F2937" ResizeDirection="Columns" />
+
+      <!-- RIGHT PANE: Parameters, Bindings, XML Source & Siemens XSD Linter -->
+      <Border Grid.Column="4" Background="#131A24" BorderBrush="#243041" BorderThickness="1,0,0,0" Padding="10">
+        <TabControl>
+          <!-- TAB 1: Parameters & Live RTPU Expression Tester -->
+          <TabItem Header="Parameters &amp; RTPU">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="0,8,0,0">
+              <TextBlock Grid.Row="0" Classes="section-title" Text="HMI PARAMETER DEFINITIONS (&lt;hmi:paramDef&gt;)" Margin="0,0,0,6" />
+              <ListBox x:Name="ParametersListBox" Grid.Row="1" ItemsSource="{Binding Parameters}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:EditableParamItem">
+                    <Grid ColumnDefinitions="108,64,*,Auto" Margin="2,2">
+                      <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="{Binding Type}" FontSize="10.5" Foreground="#60A5FA" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="2" Text="{Binding OverrideValue}" PlaceholderText="{Binding DefaultValue}" FontSize="11" Padding="4,2" MinHeight="24" Margin="2,0,4,0" />
+                      <Button Grid.Column="3" Content="×" Padding="6,1" FontSize="11"
+                              Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveParameterCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+
+              <!-- Add Parameter Box -->
+              <Border Grid.Row="2" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,8,0,8">
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="section-title" Text="ADD / UPDATE &lt;hmi:paramDef&gt;" />
+                  <Grid ColumnDefinitions="*,85,75,Auto">
+                    <TextBox Grid.Column="0" PlaceholderText="Name" Text="{Binding NewParamName}" FontSize="11.5" Margin="0,0,4,0" />
+                    <TextBox Grid.Column="1" PlaceholderText="Type" Text="{Binding NewParamType}" FontSize="11.5" Margin="0,0,4,0" />
+                    <TextBox Grid.Column="2" PlaceholderText="Default" Text="{Binding NewParamDefault}" FontSize="11.5" Margin="0,0,4,0" />
+                    <Button Grid.Column="3" Classes="toolbar" Content="Add" Command="{Binding AddParameterCommand}" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- Live RTPU Expression Evaluator -->
+              <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8">
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="section-title" Text="RTPU EXPRESSION EVALUATOR (HSV + SCOPES)" />
+                  <TextBox Text="{Binding RtpuTestExpression}" FontFamily="Consolas, monospace" FontSize="11" />
+                  <Grid ColumnDefinitions="Auto,*">
+                    <Button Grid.Column="0" Classes="toolbar" Content="Eval" Command="{Binding EvaluateRtpuTestCommand}" Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="1" Text="{Binding RtpuTestResult}" FontFamily="Consolas, monospace" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </TabItem>
+
+          <!-- TAB 2: Live .svghmi XML Source -->
+          <TabItem Header=".svghmi XML">
+            <DockPanel Margin="0,8,0,0">
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                <TextBlock Text="DTD:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" />
+                <ComboBox Width="90" ItemsSource="{Binding DtdVersions}" SelectedItem="{Binding SelectedDtdVersion}" />
+                <Button Classes="toolbar" Content="Apply Edit" Command="{Binding ApplyXmlEditCommand}" />
+                <Button Classes="toolbar" Content="Sanitize" Command="{Binding SanitizeAndFixXmlCommand}" />
+                <Button Classes="toolbar" Content="Copy XML" Click="OnCopyXmlClick" />
+              </StackPanel>
+              <TextBox Text="{Binding SvgHmiXml}" AcceptsReturn="True" TextWrapping="NoWrap"
+                       FontFamily="Consolas, Cascadia Mono, monospace" FontSize="11"
+                       Background="#0B1017" Foreground="#CBD5E1" BorderBrush="#243041" />
+            </DockPanel>
+          </TabItem>
+
+          <!-- TAB 3: Siemens Portal V20 XSD Linter -->
+          <TabItem Header="XSD Linter">
+            <DockPanel Margin="0,8,0,0">
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                <Button Classes="accent" Content="Auto-Fix All" Command="{Binding SanitizeAndFixXmlCommand}" />
+                <TextBlock Text="{Binding LintSummaryText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" />
+              </StackPanel>
+              <ListBox ItemsSource="{Binding LintDiagnostics}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="svg:LintDiagnostic">
+                    <StackPanel Spacing="2" Margin="2,4">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Severity}" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" />
+                        <TextBlock Text="{Binding RuleId}" FontSize="10.5" FontWeight="SemiBold" Foreground="#60A5FA" />
+                        <TextBlock Text="{Binding Line, StringFormat='Line {0}'}" FontSize="10.5" Foreground="#64748B" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding Message}" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </DockPanel>
+          </TabItem>
+        </TabControl>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

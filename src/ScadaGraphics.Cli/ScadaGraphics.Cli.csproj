@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>scadagraphics</AssemblyName>
+    <RootNamespace>ScadaGraphics.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ScadaGraphics.Core\ScadaGraphics.Core.csproj" />
+    <ProjectReference Include="..\ScadaGraphics.Rendering.Skia\ScadaGraphics.Rendering.Skia.csproj" />
+  </ItemGroup>
+</Project>
