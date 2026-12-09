@@ -298,6 +298,63 @@ public static partial class SymbolVaultService
         return (entry, sanitizeResult);
     }
 
+    public static (VaultSymbolEntry Entry, SanitizeResult? SanitizeResult) ImportXmlContent(
+        SymbolVault vault,
+        string xmlContent,
+        string displayName,
+        string? customId = null,
+        string category = "Imported",
+        string description = "",
+        IEnumerable<string>? tags = null,
+        VaultSymbolSourceKind sourceKind = VaultSymbolSourceKind.ImportedSvgHmi,
+        bool autoSanitize = true,
+        bool wrapAsWidget = true)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+            throw new ArgumentException("SVG/SVGHMI content cannot be empty.", nameof(xmlContent));
+
+        string baseName = string.IsNullOrWhiteSpace(displayName) ? "ImportedSymbol" : displayName.Trim();
+        string id = SanitizeId(string.IsNullOrWhiteSpace(customId) ? baseName : customId);
+
+        string uniqueId = id;
+        int suffix = 2;
+        while (vault.Symbols.Any(s => s.Id.Equals(uniqueId, StringComparison.OrdinalIgnoreCase)))
+        {
+            uniqueId = $"{id}-{suffix++}";
+        }
+
+        SanitizeResult? sanitizeResult = null;
+        string finalXml = xmlContent;
+        if (autoSanitize)
+        {
+            sanitizeResult = SvgHmiSanitizer.Sanitize(xmlContent, wrapAsWidget: wrapAsWidget, widgetName: baseName);
+            finalXml = sanitizeResult.SanitizedXml;
+        }
+
+        bool isWidgetFile = wrapAsWidget || sourceKind == VaultSymbolSourceKind.ImportedSvgHmi ||
+            finalXml.Contains("<hmi:self", StringComparison.OrdinalIgnoreCase);
+        var entry = new VaultSymbolEntry
+        {
+            Id = uniqueId,
+            Name = baseName.Replace(" ", string.Empty),
+            DisplayName = baseName,
+            Category = string.IsNullOrWhiteSpace(category) ? "Imported" : category.Trim(),
+            Standard = sourceKind == VaultSymbolSourceKind.ImportedCad ? "CAD" : "Custom",
+            Version = "1.0.0",
+            Description = string.IsNullOrWhiteSpace(description) ? $"Imported symbol '{baseName}'." : description,
+            Tags = tags is not null ? [.. tags.Distinct(StringComparer.OrdinalIgnoreCase)] : ["imported"],
+            SourceKind = sourceKind,
+            SourceFileName = isWidgetFile ? "source.svghmi" : "source.svg",
+            CreatedUtc = DateTime.UtcNow,
+            UpdatedUtc = DateTime.UtcNow
+        };
+
+        WriteSymbolToDisk(vault, entry, finalXml);
+        vault.Symbols.Add(entry);
+        SaveVaultIndex(vault);
+        return (entry, sanitizeResult);
+    }
+
     public static VaultSymbolEntry CloneVariant(
         SymbolVault vault,
         string sourceSymbolId,

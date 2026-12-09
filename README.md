@@ -5,7 +5,7 @@
 [![.NET 8 / 10](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Offline, cross-platform **SCADA Vector Symbol Generator, Siemens WinCC `.svghmi` Simulator/Linter, and Git-Friendly Symbol Library Vault** built for automation engineers working with **Siemens WinCC Unified (V16–V20+)**, **WinCC RT Professional (V15–V20)**, **WinCC Classic (V7.5 SP2 / V8.0)**, **Classic Citect SCADA (7.10 / 7.50 / 2016)**, and **Ignition Perspective / Web SCADA**.
+Offline, cross-platform **SCADA Vector Symbol Generator, AutoCAD `.DWG`/`.DXF` SCADA Optimizer, 1-Click Dynamic Color/State Binder, Siemens WinCC `.svghmi` Simulator/Linter, and Git-Friendly Symbol Library Vault** built for automation engineers working with **Siemens WinCC Unified (V16–V20+)**, **WinCC RT Professional (V15–V20)**, **WinCC Classic (V7.5 SP2 / V8.0)**, **SIMATIC WinCC OA (Native XML Panels)**, **Classic Citect SCADA (7.10 / 7.50 / 2016)**, and **Ignition Perspective / Web SCADA**.
 
 ![ScadaGraphics.Studio Parametric Symbol Catalog Preview](docs/catalog-preview.png)
 
@@ -13,7 +13,8 @@ Offline, cross-platform **SCADA Vector Symbol Generator, Siemens WinCC `.svghmi`
 
 Industrial HMI projects repeatedly hit two bottlenecks:
 1. **Graphics production & `.svghmi` compliance:** Built-in legacy SCADA symbol archives mix decades-old `.wmf`/`.bmp` styles; hand-authoring dynamic Siemens `.svghmi` XML or cleaning Inkscape/Illustrator exports to pass TIA Portal `svghmi.xsd` validation (`<style>`, `class`, `<script>`, `<foreignObject>`, SMIL, forbidden `<fe*>` filters, `tspan/@dx`) wastes engineering hours.
-2. **Multi-SCADA state matrices & Citect transparency halos:** WinCC RT Professional V20 supports dynamic `.svghmi` widgets on screens (*Tools → Dynamic widgets*), yet maps `Enum` parameters to plain strings and cannot expose dynamic SVG properties directly on Faceplate interfaces. Meanwhile, Classic Citect Graphics Builder (7.10–2016) lacks PNG alpha-channel compositing, so anti-aliased transparent PNGs leave visible fringe halos after *Swap Colors → Transparent*.
+2. **Oversized AutoCAD `.DWG`/`.DXF` drawings & non-recolorable static images:** Raw CAD drawings carry dimensions, title blocks, borders, grids, and tens of thousands of polyline vertices that bloat HMI screens — and exporting them as flat images prevents dynamic runtime recoloring. **ScadaGraphics.Studio** strips noisy CAD layers, simplifies curves with Ramer-Douglas-Peucker, merges paths, and binds any layer, group, or color in 1 click to dynamic WinCC `BodyColor` / `StrokeColor` / `State (0..5)` / `FillLevel` parameters or native editable **WinCC OA XML panel shapes** (`backCol`/`foreCol`).
+3. **Multi-SCADA state matrices & Citect transparency halos:** WinCC RT Professional V20 supports dynamic `.svghmi` widgets on screens (*Tools → Dynamic widgets*), yet maps `Enum` parameters to plain strings and cannot expose dynamic SVG properties directly on Faceplate interfaces. Meanwhile, Classic Citect Graphics Builder (7.10–2016) lacks PNG alpha-channel compositing, so anti-aliased transparent PNGs leave visible fringe halos after *Swap Colors → Transparent*.
 
 **ScadaGraphics.Studio** maintains one clean parametric Vector IR + Git-friendly JSON vault and compiles directly to every required SCADA format from a single source.
 
@@ -25,6 +26,7 @@ Industrial HMI projects repeatedly hit two bottlenecks:
 | **WinCC RT Professional V20** | `.svghmi` + static `.svg`/`.emf`/`.png` + Graphic Lists | Dynamic widgets on screens + static Graphic List sets for Faceplates | `DynamicWidgets/` + `FaceplateGraphics/` + `graphic-lists.{csv,json,md}` |
 | **WinCC RT Prof (V15.1–V18) & Comfort** | `.svg`, `.emf`, `.png` + Graphic List tables | Multi-state Graphic Lists (`0=Stopped` … `5=Bypass` × `0°/90°/180°/270°`) | `MyGraphics/<Category>/<Symbol>/` (*My graphics folder → Link*) |
 | **WinCC Classic (V7.5 SP2 / V8.0)** | `.svghmi`, `.svg`, `.emf`, `.png` | `GraCS\SVGLibrary\` dynamic SVG or Status Display | `GraCS/SVGLibrary/` + `GraCS/Symbols/` |
+| **SIMATIC WinCC OA (Open Architecture)** | Native XML panels (`.xml`) + CTRL `dpConnect` (`.ctl`) + `.svg` | Editable native GEDI shapes (`RECTANGLE`, `ELLIPSE`, `POLYGON`, `LINE`, `PRIMITIVE_TEXT`) with `backCol` / `foreCol` & `$dpState` / `$backCol` scripts | `panels/objects/<Category>/*.xml` + `scripts/libs/` + `pictures/svg/` |
 | **Classic Citect SCADA (7.10 / 7.50 / 2016)** | Pure vector `.emf` + **non-AA chroma-key / matte `.bmp`** + `import-citect.vbs` | Symbol Sets & Genies with zero edge-halo transparency | `CitectSymbols/<Category>/<Symbol>/` + `IGraphicsBuilder2` script |
 | **Ignition Perspective / Web SCADA** | Clean semantic-`id` `.svg` | Standard SVG element `id` bindings | `svg/<Category>/<Symbol>.svg` |
 
@@ -32,11 +34,12 @@ Industrial HMI projects repeatedly hit two bottlenecks:
 
 | Project | Target | Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
-| `src/ScadaGraphics.Core` | `net8.0;net10.0` | **Zero NuGet dependencies** | Vector IR, 42 parametric industrial generators, Theme engine (`ISA-101`, `Classic WinCC`, `Dark Control Room`, custom `theme.json`), `.svghmi` compiler (`svg14`/`svg18`/`svg19`), Portal V20 `svghmi.xsd`-grounded linter & CSS-inlining auto-sanitizer, RTPU expression evaluator (including HSV `Darker`/`Lighter`/`Illuminate`), pure-C# MS-EMF binary writer, Git-friendly symbol vault, and multi-SCADA packager. |
+| `src/ScadaGraphics.Core` | `net8.0;net10.0` | **Zero NuGet dependencies** | Vector IR, 42 parametric industrial generators, Theme engine (`ISA-101`, `Classic WinCC`, `Dark Control Room`, custom `theme.json`), `.svghmi` compiler (`svg14`/`svg18`/`svg19`), Portal V20 `svghmi.xsd`-grounded linter & CSS-inlining auto-sanitizer, 1-Click Dynamic Color/State/FillLevel Binder (`SvgDynamicBinder`), RTPU expression evaluator (including HSV `Darker`/`Lighter`/`Illuminate`), pure-C# MS-EMF binary writer, native **WinCC OA XML Panel + CTRL exporter**, Git-friendly symbol vault, and multi-SCADA packager. |
+| `src/ScadaGraphics.Cad` | `net8.0;net10.0` | `ACadSharp 3.8.67` (MIT) | AutoCAD `.DWG` (R13–2018+) & `.DXF` (ASCII/Binary) reader without AutoCAD installed; extracts `Line`, `LwPolyline` (with bulge arcs), `Polyline2D`/`3D`, `Circle`, `Arc`, `Ellipse`, `Spline`, `Solid`/`Face3D`, `Hatch`, `Text`/`MText`, and recursive `Insert` blocks (with cycle guard) grouped by CAD layer; built-in SCADA Size Optimizer (noisy-layer filter, Y-axis normalization, iterative Ramer-Douglas-Peucker simplification, tiny-feature culling, precision rounding, and layer path chaining/merging with live KB/vertex telemetry). |
 | `src/ScadaGraphics.Rendering.Skia` | `net8.0;net10.0` | `Svg.Skia 5.1.1`, `SkiaSharp 3.119.4` (+ Linux `NoDependencies`) | 1x/2x/4x HiDPI `.png` renderer, Avalonia preview bitmaps, and pure-C# 24-bit Windows DIB `.bmp` encoder with binary alpha-threshold unpremultiplied non-AA chroma-keying (zero fringe/halo) and matte compositing. |
-| `src/ScadaGraphics.Cli` | `net10.0` | Core + Rendering.Skia | Headless CLI (`list`, `generate`, `lint --fix`, `vault init|list|import`, `build --pack`) for batch generation and CI validation. |
-| `src/ScadaGraphics.Studio` | `net10.0` | `Avalonia 12.1.4`, `CommunityToolkit.Mvvm` | 3-pane desktop workbench: Vault Explorer & drag-and-drop import, Live `.svghmi` RTPU Simulator & 6×4 State×Rotation Matrix, Citect non-AA BMP preview toggle, Parameter/XML editor, live RTPU expression tester, and Siemens XSD linter with 1-click Auto-Fix and Deploy. |
-| `tests/ScadaGraphics.Tests` | `net10.0` | `xUnit 2.9.3` | Automated verification across all 42 generators, Portal V20 HSV & RTPU semantics, XSD linter/sanitizer rules, binary MS-EMF record validation, pixel-level Citect chroma-key zero-halo tests, vault round-trip, all 6 SCADA export targets, and CLI flows. |
+| `src/ScadaGraphics.Cli` | `net10.0` | Core + Cad + Rendering.Skia | Headless CLI (`list`, `generate`, `lint --fix`, `cad-import`, `bind`, `vault init|list|import`, `build --pack`) for batch generation, CAD optimization, dynamic binding, and CI validation. |
+| `src/ScadaGraphics.Studio` | `net10.0` | `Avalonia 12.1.4`, `CommunityToolkit.Mvvm` | 3-pane desktop workbench: Vault Explorer & `.svg`/`.svghmi`/`.dxf`/`.dwg` drag-and-drop import, AutoCAD Importer & Size Optimizer tab (Block picker, Layer checklist, live RDP slider + KB/vertex reduction readout), 1-Click Dynamic Color/State Binder (`BodyColor`, `StrokeColor`, `State 0..5`, `FillLevel`), Live `.svghmi` RTPU Simulator with `BodyColor` test swatches & 6×4 State×Rotation Matrix, Citect non-AA BMP preview toggle, Parameter/XML editor, and Siemens XSD linter with 1-click Auto-Fix and Deploy (incl. WinCC OA). |
+| `tests/ScadaGraphics.Tests` | `net10.0` | `xUnit 2.9.3` | Automated verification across all 42 generators, programmatic `.dxf`/`.dwg` CAD import & RDP size optimization, 1-click dynamic binding -> Portal V20 XSD 0-error + RTPU evaluation, native WinCC OA XML panel shapes + CTRL scripts, Portal V20 HSV & RTPU semantics, XSD linter/sanitizer rules, binary MS-EMF records, pixel-level Citect chroma-key zero-halo tests, vault round-trip, all 7 SCADA export targets, and CLI flows. |
 
 ## Built-In Parametric Equipment Catalog (42 Original Symbols)
 
@@ -71,9 +74,22 @@ dotnet run --project src/ScadaGraphics.Cli -- generate centrifugal-pump --state 
 # Validate an external Inkscape/Illustrator SVG against Siemens Portal V20 svghmi.xsd and auto-fix it
 dotnet run --project src/ScadaGraphics.Cli -- lint raw_drawing.svg --widget --fix --out clean_widget.svghmi
 
-# Initialize a Git-friendly symbol vault and build a multi-SCADA project pack
+# Inspect and optimize a large AutoCAD .dwg/.dxf drawing (drops noisy DIM/BORDER/DEFPOINTS layers + RDP simplification)
+dotnet run --project src/ScadaGraphics.Cli -- cad-import plant_pump.dwg --inspect
+dotnet run --project src/ScadaGraphics.Cli -- cad-import plant_pump.dwg --tolerance 0.5 --bind body-color --out out/pump_dynamic.svghmi
+dotnet run --project src/ScadaGraphics.Cli -- cad-import plant_pump.dwg --block VALVE_BLOCK --out out/valve_panel.xml
+
+# Bind any imported SVG/CAD drawing layer or color in 1 click to WinCC BodyColor, State (0..5) + ISA badges, or FillLevel
+dotnet run --project src/ScadaGraphics.Cli -- bind drawing.svg --mode body-color --target layer:layer-body --out out/recolorable.svghmi
+dotnet run --project src/ScadaGraphics.Cli -- bind drawing.svg --mode state-fill --badges --theme classic-wincc --out out/stateful.svghmi
+
+# Generate a native editable SIMATIC WinCC OA XML panel (.xml) + CTRL dpConnect snippet (.ctl)
+dotnet run --project src/ScadaGraphics.Cli -- generate centrifugal-pump --format wincc-oa --out out/pump_panel.xml
+
+# Initialize a Git-friendly symbol vault and build multi-SCADA project packs (including WinCC OA)
 dotnet run --project src/ScadaGraphics.Cli -- vault init ./my-vault --name "Plant Library"
 dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target wincc-rtprof --out ./dist/rtprof
+dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target wincc-oa --out ./dist/wincc-oa
 dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target citect --citect-mode chroma --out ./dist/citect
 ```
 

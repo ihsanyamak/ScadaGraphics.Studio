@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ScadaGraphics.Cad;
 using ScadaGraphics.Core.Export;
 using ScadaGraphics.Core.Ir;
 using ScadaGraphics.Core.Rtpu;
@@ -45,12 +46,68 @@ public sealed record MatrixTileItem(string Caption, WriteableBitmap Bitmap);
 
 public sealed record ScadaTargetOption(ScadaTarget Target, string Label, string DeployHint);
 
+public sealed record CadAutoBindOption(string Label, DynamicBindMode? Mode, bool AddBadges);
+
+public sealed class BindableTargetItem
+{
+    public BindableTargetInfo Info { get; }
+    public string Label => Info.Label;
+    public string KindBadge => Info.Kind switch
+    {
+        BindTargetKind.AllShapes => "ALL",
+        BindTargetKind.LayerOrGroup => "LAYER",
+        BindTargetKind.FillColor => "FILL",
+        BindTargetKind.StrokeColor => "STROKE",
+        BindTargetKind.ElementId => "SHAPE",
+        _ => "TARGET"
+    };
+    public string StatusBadge => Info.IsAlreadyBound ? "BOUND" : (Info.HasClosedShapes ? "CLOSED" : "OPEN");
+    public IBrush SwatchBrush { get; }
+
+    public BindableTargetItem(BindableTargetInfo info)
+    {
+        Info = info;
+        SwatchBrush = !string.IsNullOrWhiteSpace(info.SampleColorHex) && Color.TryParse(info.SampleColorHex, out Color c)
+            ? new SolidColorBrush(c)
+            : new SolidColorBrush(Color.Parse("#64748B"));
+    }
+}
+
+public sealed partial class CadLayerToggleItem : ObservableObject
+{
+    private readonly Action _onChanged;
+
+    public CadLayerInfo Info { get; }
+    public string Name => Info.Name;
+    public int EntityCount => Info.EntityCount;
+    public string BadgeText => Info.IsNoisyByDefault ? "NOISY" : (Info.IsFrozen || !Info.IsOn ? "HIDDEN" : string.Empty);
+    public IBrush ColorBrush { get; }
+
+    [ObservableProperty]
+    private bool _isIncluded;
+
+    public CadLayerToggleItem(CadLayerInfo info, bool isIncluded, Action onChanged)
+    {
+        Info = info;
+        _isIncluded = isIncluded;
+        _onChanged = onChanged;
+        ColorBrush = Color.TryParse(info.ColorHex, out Color c)
+            ? new SolidColorBrush(c)
+            : new SolidColorBrush(Color.Parse("#94A3B8"));
+    }
+
+    partial void OnIsIncludedChanged(bool value) => _onChanged();
+}
+
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly SkiaSvgRenderer _renderer = new();
     private SymbolVault _vault = null!;
     private RtpuScope _lastEvalScope = new();
     private bool _suppressRefresh;
+    private CadLoadedDocument? _loadedCad;
+    private CadImportResult? _lastCadResult;
+    private bool _suppressCadRefresh;
 
     public ObservableCollection<VaultSymbolEntry> FilteredSymbols { get; } = [];
     public ObservableCollection<ProjectExportPack> VaultPacks { get; } = [];
@@ -58,10 +115,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<EditableParamItem> Parameters { get; } = [];
     public ObservableCollection<LintDiagnostic> LintDiagnostics { get; } = [];
     public ObservableCollection<MatrixTileItem> MatrixTiles { get; } = [];
+    public ObservableCollection<BindableTargetItem> BindableTargets { get; } = [];
+    public ObservableCollection<CadBlockInfo> CadBlocks { get; } = [];
+    public ObservableCollection<CadLayerToggleItem> CadLayers { get; } = [];
 
     public IReadOnlyList<string> Categories { get; } =
     [
-        "All", "BulkProcess", "FluidMechanical", "ThermalProcess", "ElectricalPiping", "Imported"
+        "All", "BulkProcess", "FluidMechanical", "ThermalProcess", "ElectricalPiping", "CAD", "Imported"
     ];
 
     public IReadOnlyList<ScadaTargetOption> ScadaTargets { get; } =
@@ -70,9 +130,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new(ScadaTarget.WinCcRtProfV20, "WinCC RT Prof V20 (Dynamic + Faceplates)", "DynamicWidgets/*.svghmi + Faceplate Graphic Lists"),
         new(ScadaTarget.WinCcRtProfLegacy, "WinCC RT Prof V15-18 / Comfort", "MyGraphics/* (.svg/.emf/.png + Graphic List CSV/JSON/MD)"),
         new(ScadaTarget.WinCcClassic, "WinCC Classic (V7.5 SP2 / V8.0)", "GraCS/SVGLibrary/*.svghmi + GraCS/Symbols/*.emf/.png"),
+        new(ScadaTarget.WinCcOa, "WinCC OA (Native XML Panels + CTRL)", "panels/objects/*.xml + scripts/libs/*_dpConnect.ctl + pictures/svg/*.svg"),
         new(ScadaTarget.CitectClassic, "Classic Citect SCADA (7.10-2016)", "Non-AA Chroma-Key/Matte .bmp + Pure Vector .emf + VBS"),
         new(ScadaTarget.IgnitionWeb, "Ignition Perspective / Web SCADA", "Clean semantic-ID .svg")
     ];
+
+    public IReadOnlyList<CadAutoBindOption> CadAutoBindOptions { get; } =
+    [
+        new("Static Optimized SVG/Widget", null, false),
+        new("1-Click BodyColor (WinCC Square BackColor)", DynamicBindMode.DirectBodyColor, false),
+        new("1-Click StrokeColor (CAD Wireframe Color)", DynamicBindMode.DirectStrokeColor, false),
+        new("1-Click State (0..5) Fill + ISA-101 Badges", DynamicBindMode.StateColorFill, true),
+        new("1-Click State (0..5) Stroke + ISA-101 Badges", DynamicBindMode.StateColorStroke, true)
+    ];
+
+    public IReadOnlyList<int> CadDecimalOptions { get; } = [0, 1, 2, 3];
 
     public IReadOnlyList<EquipmentState> States { get; } = EquipmentStateInfo.AllStates;
     public IReadOnlyList<SvgHmiDtdVersion> DtdVersions { get; } = [SvgHmiDtdVersion.Svg14, SvgHmiDtdVersion.Svg18, SvgHmiDtdVersion.Svg19];
@@ -116,9 +188,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _newParamType = "number";
     [ObservableProperty] private string _newParamDefault = "0";
 
+    // 1-Click Dynamic Color & State Binder state
+    [ObservableProperty] private BindableTargetItem? _selectedBindTarget;
+    [ObservableProperty] private bool _binderAddIsaBadges = true;
+    [ObservableProperty] private string _binderStatusText = "Select a layer, group, or color and bind in 1 click.";
+    [ObservableProperty] private string _quickBodyColorHex = "#22C55E";
+
+    // AutoCAD .DWG / .DXF Importer & Size Optimizer state
+    [ObservableProperty] private string _cadLoadedTitle = "No CAD file loaded — drop or open any .dwg / .dxf drawing.";
+    [ObservableProperty] private bool _hasLoadedCad;
+    [ObservableProperty] private CadBlockInfo? _selectedCadBlock;
+    [ObservableProperty] private bool _cadFilterNoisyLayers = true;
+    [ObservableProperty] private double _cadSimplifyTolerance = 0.5;
+    [ObservableProperty] private double _cadMinFeatureSize = 0.35;
+    [ObservableProperty] private int _cadDecimalPlaces = 1;
+    [ObservableProperty] private bool _cadMergePaths = true;
+    [ObservableProperty] private bool _cadRemapWhiteLines = true;
+    [ObservableProperty] private bool _cadIncludeText = true;
+    [ObservableProperty] private bool _cadIncludeHatches = true;
+    [ObservableProperty] private CadAutoBindOption _selectedCadAutoBind;
+    [ObservableProperty] private string _cadStatsHeadline = "Waiting for .dwg / .dxf input...";
+    [ObservableProperty] private string _cadStatsDetail = string.Empty;
+    [ObservableProperty] private WriteableBitmap? _cadPreviewBitmap;
+
     public MainWindowViewModel()
     {
         _selectedTarget = ScadaTargets[0];
+        _selectedCadAutoBind = CadAutoBindOptions[1]; // Default: 1-Click BodyColor!
         foreach (ScadaTheme t in ScadaThemeRegistry.BuiltInThemes)
             AvailableThemes.Add(t);
 
@@ -163,12 +259,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ImportExternalFiles(IReadOnlyList<string> filePaths)
     {
         VaultSymbolEntry? lastImported = null;
+        string? firstCadPath = null;
         int totalFixes = 0;
         var failures = new List<string>();
 
         foreach (string path in filePaths)
         {
             string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext is ".dwg" or ".dxf")
+            {
+                firstCadPath ??= path;
+                continue;
+            }
             if (ext is not (".svg" or ".svghmi"))
                 continue;
 
@@ -189,6 +291,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             RefreshSymbolFilter();
             SelectedSymbol = lastImported;
+        }
+
+        if (firstCadPath is not null)
+        {
+            LoadCadFile(firstCadPath);
+            SelectedCenterTabIndex = 2; // Switch straight to CAD Importer & Size Optimizer tab
+            return;
+        }
+
+        if (lastImported is not null)
+        {
             string errSuffix = failures.Count > 0 ? $" ({failures.Count} file(s) failed)" : string.Empty;
             StatusMessage = $"Imported & auto-sanitized '{lastImported.DisplayName}' ({totalFixes} XSD fix(es) applied){errSuffix}.";
         }
@@ -198,7 +311,289 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         else
         {
-            StatusMessage = "No .svg or .svghmi files found in selection.";
+            StatusMessage = "No .svg, .svghmi, .dxf, or .dwg files found in selection.";
+        }
+    }
+
+    public void LoadCadFile(string filePath)
+    {
+        try
+        {
+            _suppressCadRefresh = true;
+            _loadedCad = CadImporter.Load(filePath);
+            HasLoadedCad = true;
+
+            CadDrawingSummary sum = _loadedCad.Summary;
+            CadLoadedTitle = $"{sum.FileName}  ·  {sum.Format} ({sum.CadVersion})  ·  {sum.TotalModelSpaceEntities} entities";
+
+            CadBlocks.Clear();
+            foreach (CadBlockInfo b in sum.Blocks)
+                CadBlocks.Add(b);
+            SelectedCadBlock = CadBlocks.FirstOrDefault();
+
+            PopulateCadLayersForCurrentBlock();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"CAD load failed: {ex.Message}";
+            CadStatsHeadline = $"Error: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            _suppressCadRefresh = false;
+        }
+
+        RefreshCadPreview();
+        StatusMessage = $"Loaded CAD drawing '{_loadedCad.Summary.FileName}' — tune RDP tolerance & layers, then click Import to Vault.";
+    }
+
+    private void PopulateCadLayersForCurrentBlock()
+    {
+        if (_loadedCad is null) return;
+        IReadOnlyList<CadLayerInfo> layers = CadImporter.GetLayersForBlock(_loadedCad, SelectedCadBlock?.Name);
+        CadLayers.Clear();
+        foreach (CadLayerInfo l in layers)
+        {
+            bool include = (!CadFilterNoisyLayers || !l.IsNoisyByDefault) && l.IsOn && !l.IsFrozen;
+            CadLayers.Add(new CadLayerToggleItem(l, include, RefreshCadPreview));
+        }
+    }
+
+    [RelayCommand]
+    private void SelectCleanCadLayers()
+    {
+        _suppressCadRefresh = true;
+        foreach (CadLayerToggleItem item in CadLayers)
+            item.IsIncluded = !item.Info.IsNoisyByDefault && item.Info.IsOn && !item.Info.IsFrozen;
+        _suppressCadRefresh = false;
+        RefreshCadPreview();
+    }
+
+    [RelayCommand]
+    private void SelectAllCadLayers()
+    {
+        _suppressCadRefresh = true;
+        foreach (CadLayerToggleItem item in CadLayers)
+            item.IsIncluded = true;
+        _suppressCadRefresh = false;
+        RefreshCadPreview();
+    }
+
+    [RelayCommand]
+    private void ImportOptimizedCadToVault()
+    {
+        if (_loadedCad is null || _lastCadResult is null)
+        {
+            StatusMessage = "Load a .dwg or .dxf file first.";
+            return;
+        }
+
+        try
+        {
+            string baseName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+            if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
+                !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            {
+                baseName = $"{baseName}-{SelectedCadBlock.Name}";
+            }
+
+            string finalXml = _lastCadResult.SvgXml;
+            bool bound = false;
+            string bindFallbackNote = string.Empty;
+            if (SelectedCadAutoBind.Mode is DynamicBindMode mode)
+            {
+                DynamicBindResult bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
+                {
+                    Mode = mode,
+                    TargetKind = BindTargetKind.AllShapes,
+                    AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
+                    Theme = SelectedTheme,
+                    WidgetName = baseName,
+                    DtdVersion = SelectedDtdVersion
+                });
+
+                // Pure open wireframe CAD drawings have no closed fill area: automatically fall back to Stroke mode
+                if (bindRes.BoundElementCount == 0 &&
+                    mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill)
+                {
+                    DynamicBindMode strokeMode = mode == DynamicBindMode.DirectBodyColor
+                        ? DynamicBindMode.DirectStrokeColor
+                        : DynamicBindMode.StateColorStroke;
+                    bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
+                    {
+                        Mode = strokeMode,
+                        TargetKind = BindTargetKind.AllShapes,
+                        AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
+                        Theme = SelectedTheme,
+                        WidgetName = baseName,
+                        DtdVersion = SelectedDtdVersion
+                    });
+                    if (bindRes.BoundElementCount > 0)
+                        bindFallbackNote = $" (wireframe fallback: {strokeMode})";
+                }
+
+                if (bindRes.BoundElementCount > 0)
+                {
+                    finalXml = bindRes.BoundXml;
+                    bound = true;
+                }
+            }
+
+            CadImportStats st = _lastCadResult.Stats;
+            string deltaStr = FormatDeltaPercent(st.SizeReductionPercent);
+            var (entry, _) = SymbolVaultService.ImportXmlContent(
+                _vault,
+                finalXml,
+                baseName,
+                category: "CAD",
+                description: $"CAD import from {_loadedCad.Summary.FileName} [{st.SourceBlockName}]: {st.RawEntityCount} entities -> {st.OutputElementCount} SVG elements ({st.OutputBytes / 1024.0:0.1} KB, {deltaStr}).",
+                tags: ["cad", _loadedCad.Summary.Format.ToLowerInvariant()],
+                sourceKind: VaultSymbolSourceKind.ImportedCad,
+                autoSanitize: !bound,
+                wrapAsWidget: true);
+
+            RefreshSymbolFilter();
+            SelectedSymbol = entry;
+            SelectedCenterTabIndex = 0; // Jump to Live Simulator so engineer can immediately test State / BodyColor!
+            StatusMessage = $"Imported CAD '{entry.DisplayName}' ({st.OutputBytes / 1024.0:0.1} KB, {deltaStr}){bindFallbackNote} into Vault.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"CAD vault import failed: {ex.Message}";
+        }
+    }
+
+    private void RefreshCadPreview()
+    {
+        if (_suppressCadRefresh || _loadedCad is null)
+            return;
+
+        try
+        {
+            var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CadLayerToggleItem l in CadLayers)
+            {
+                if (l.IsIncluded)
+                    included.Add(l.Name);
+            }
+
+            var opts = new CadImportOptions
+            {
+                BlockName = SelectedCadBlock?.Name,
+                IncludedLayers = CadLayers.Count > 0 ? included : null,
+                FilterNoisyLayers = CadFilterNoisyLayers,
+                SkipHiddenLayers = false,
+                SimplifyTolerance = CadSimplifyTolerance,
+                MinFeatureSize = CadMinFeatureSize,
+                DecimalPlaces = CadDecimalPlaces,
+                MergePathsByStyle = CadMergePaths,
+                AutoRemapAciWhite = CadRemapWhiteLines,
+                IncludeText = CadIncludeText,
+                IncludeHatches = CadIncludeHatches
+            };
+
+            _lastCadResult = CadImporter.Import(_loadedCad, opts);
+            CadImportStats s = _lastCadResult.Stats;
+
+            CadStatsHeadline = $"{s.OutputBytes / 1024.0:0.1} KB  ({FormatDeltaPercent(s.SizeReductionPercent)} vs ~{s.RawEstimatedSvgBytes / 1024.0:0.1} KB raw)  ·  {s.OptimizedVertexCount:N0} verts ({FormatDeltaPercent(s.VertexReductionPercent)})";
+            CadStatsDetail = $"Raw: {s.RawEntityCount:N0} entities ({s.RawVertexCount:N0} verts)  →  Output: {s.OutputElementCount:N0} SVG elements across {s.IncludedLayers.Count} layer(s)  ·  ViewBox: {s.ViewBoxWidth:0.#}×{s.ViewBoxHeight:0.#}";
+
+            HmiColor bg = HmiColor.TryParse(CanvasBgHex, out HmiColor c) ? c : HmiColor.FromRgb(214, 220, 226);
+            var (bgra, w, h) = _renderer.RenderBgra(_lastCadResult.SvgXml, 384, 384, bg);
+            CadPreviewBitmap = BitmapHelper.FromBgra8888(bgra, w, h);
+        }
+        catch (Exception ex)
+        {
+            CadStatsHeadline = $"CAD preview error: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyQuickBodyColor(string hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        QuickBodyColorHex = hex;
+
+        EditableParamItem? target = Parameters.FirstOrDefault(p =>
+            p.Name.Equals("BodyColor", StringComparison.OrdinalIgnoreCase) ||
+            p.Name.Equals("StrokeColor", StringComparison.OrdinalIgnoreCase));
+
+        if (target is null && SvgHmiXml.Contains("ParamProps.BasicColor", StringComparison.Ordinal))
+        {
+            target = Parameters.FirstOrDefault(p =>
+                p.Name.Equals("BasicColor", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (target is not null && HmiColor.TryParse(hex, out HmiColor c))
+        {
+            target.OverrideValue = c.ToHmiHex();
+            StatusMessage = $"Live preview override: {target.Name} = {c.ToHexRgb()} ({c.ToHmiHex()}).";
+        }
+        else
+        {
+            StatusMessage = "No bound BodyColor/StrokeColor parameter yet — click 'Bind BodyColor' or 'Bind StrokeColor' in the Binder tab first.";
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyDirectBodyColor() => ExecuteDynamicBind(DynamicBindMode.DirectBodyColor);
+
+    [RelayCommand]
+    private void ApplyDirectStrokeColor() => ExecuteDynamicBind(DynamicBindMode.DirectStrokeColor);
+
+    [RelayCommand]
+    private void ApplyStateFill() => ExecuteDynamicBind(DynamicBindMode.StateColorFill);
+
+    [RelayCommand]
+    private void ApplyStateStroke() => ExecuteDynamicBind(DynamicBindMode.StateColorStroke);
+
+    [RelayCommand]
+    private void ApplyFillLevelClip() => ExecuteDynamicBind(DynamicBindMode.FillLevelClip);
+
+    private void ExecuteDynamicBind(DynamicBindMode mode)
+    {
+        if (SelectedSymbol is null || string.IsNullOrWhiteSpace(SvgHmiXml))
+        {
+            BinderStatusText = "Select a symbol first.";
+            return;
+        }
+
+        try
+        {
+            BindTargetKind kind = SelectedBindTarget?.Info.Kind ?? BindTargetKind.AllShapes;
+            string? selector = SelectedBindTarget?.Info.Selector;
+
+            DynamicBindResult res = SvgDynamicBinder.ApplyBinding(SvgHmiXml, new DynamicBindOptions
+            {
+                Mode = mode,
+                TargetKind = kind,
+                TargetSelector = selector,
+                Theme = SelectedTheme,
+                AddIsaStatusBadges = BinderAddIsaBadges,
+                WidgetName = SelectedSymbol.DisplayName,
+                DtdVersion = SelectedDtdVersion
+            });
+
+            string noteSummary = res.Notes.LastOrDefault() ?? $"{res.BoundElementCount} element(s) bound.";
+            if (res.BoundElementCount == 0)
+            {
+                BinderStatusText = noteSummary;
+                StatusMessage = $"Dynamic Binder [{mode}]: {noteSummary}";
+                return;
+            }
+
+            SvgHmiXml = res.BoundXml;
+            SymbolVaultService.UpdateSymbolSourceXml(_vault, SelectedSymbol.Id, res.BoundXml);
+            RefreshFromCurrentXml();
+
+            BinderStatusText = $"{noteSummary} (XSD errors: {res.LintReport.ErrorCount})";
+            StatusMessage = $"Dynamic Binder [{mode}]: {noteSummary}";
+        }
+        catch (Exception ex)
+        {
+            BinderStatusText = $"Bind error: {ex.Message}";
+            StatusMessage = $"Dynamic binding failed: {ex.Message}";
         }
     }
 
@@ -531,6 +926,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (Color.TryParse(value.CanvasBackground, out Color c))
             CanvasBackgroundBrush = new SolidColorBrush(c);
         ReloadSelectedSymbol();
+        if (_loadedCad is not null)
+            RefreshCadPreview();
     }
 
     partial void OnSelectedDtdVersionChanged(SvgHmiDtdVersion value) => ReloadSelectedSymbol();
@@ -543,6 +940,37 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnProcessValueChanged(string value) => RefreshSimulation();
     partial void OnPreviewZoomChanged(int value) => RefreshSimulation();
     partial void OnPreviewCitectNonAaBmpChanged(bool value) => RefreshSimulation();
+
+    partial void OnSelectedCadBlockChanged(CadBlockInfo? value)
+    {
+        if (_suppressCadRefresh || _loadedCad is null)
+            return;
+        _suppressCadRefresh = true;
+        PopulateCadLayersForCurrentBlock();
+        _suppressCadRefresh = false;
+        RefreshCadPreview();
+    }
+    partial void OnCadFilterNoisyLayersChanged(bool value)
+    {
+        if (!_suppressCadRefresh && CadLayers.Count > 0)
+        {
+            _suppressCadRefresh = true;
+            foreach (CadLayerToggleItem l in CadLayers)
+            {
+                if (l.Info.IsNoisyByDefault)
+                    l.IsIncluded = !value;
+            }
+            _suppressCadRefresh = false;
+        }
+        RefreshCadPreview();
+    }
+    partial void OnCadSimplifyToleranceChanged(double value) => RefreshCadPreview();
+    partial void OnCadMinFeatureSizeChanged(double value) => RefreshCadPreview();
+    partial void OnCadDecimalPlacesChanged(int value) => RefreshCadPreview();
+    partial void OnCadMergePathsChanged(bool value) => RefreshCadPreview();
+    partial void OnCadRemapWhiteLinesChanged(bool value) => RefreshCadPreview();
+    partial void OnCadIncludeTextChanged(bool value) => RefreshCadPreview();
+    partial void OnCadIncludeHatchesChanged(bool value) => RefreshCadPreview();
 
     partial void OnSelectedCenterTabIndexChanged(int value)
     {
@@ -600,6 +1028,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Parameters.Clear();
         foreach (HmiParamDef p in SymbolVaultService.ExtractParametersFromXml(SvgHmiXml))
             Parameters.Add(new EditableParamItem(p.Name, p.Type, p.DefaultValue, p.DefaultValue, OnParameterOverrideChanged));
+
+        // Populate 1-Click Dynamic Binder targets (layers, groups, colors, shapes)
+        BindTargetKind? prevKind = SelectedBindTarget?.Info.Kind;
+        string? prevSelector = SelectedBindTarget?.Info.Selector;
+        BindableTargets.Clear();
+        foreach (BindableTargetInfo t in SvgDynamicBinder.InspectTargets(SvgHmiXml))
+            BindableTargets.Add(new BindableTargetItem(t));
+        SelectedBindTarget = prevKind is not null && prevSelector is not null
+            ? BindableTargets.FirstOrDefault(b => b.Info.Kind == prevKind && b.Info.Selector == prevSelector) ?? BindableTargets.FirstOrDefault()
+            : BindableTargets.FirstOrDefault();
 
         // Run Siemens XSD Linter
         LintReport report = SvgHmiLinter.Lint(SvgHmiXml, requireWidgetHeader: true);
@@ -682,4 +1120,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         map["ProcessValue"] = RtpuValue.FromString(ProcessValue ?? string.Empty);
         return map;
     }
+
+    private static string FormatDeltaPercent(double reductionPercent) =>
+        reductionPercent >= 0
+            ? $"-{reductionPercent:0.0}%"
+            : $"+{Math.Abs(reductionPercent):0.0}%";
 }

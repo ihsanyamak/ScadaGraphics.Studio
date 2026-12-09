@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ScadaGraphics.Core\ScadaGraphics.Core.csproj" />
+    <ProjectReference Include="..\ScadaGraphics.Cad\ScadaGraphics.Cad.csproj" />
     <ProjectReference Include="..\ScadaGraphics.Rendering.Skia\ScadaGraphics.Rendering.Skia.csproj" />
   </ItemGroup>
 

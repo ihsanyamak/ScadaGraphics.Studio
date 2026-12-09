@@ -10,7 +10,8 @@ public enum VaultSymbolSourceKind
 {
     Parametric,
     ImportedSvg,
-    ImportedSvgHmi
+    ImportedSvgHmi,
+    ImportedCad
 }
 
 public sealed class VaultIndex

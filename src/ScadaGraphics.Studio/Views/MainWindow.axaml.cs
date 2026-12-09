@@ -78,10 +78,12 @@ public sealed partial class MainWindow : Window
         if (ViewModel is null) return;
         IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Import External .svg or .svghmi Graphics",
+            Title = "Import External .svg, .svghmi, or AutoCAD .dwg/.dxf Graphics",
             AllowMultiple = true,
             FileTypeFilter =
             [
+                new FilePickerFileType("SVG / SVGHMI / AutoCAD DWG & DXF") { Patterns = ["*.svg", "*.svghmi", "*.dwg", "*.dxf"] },
+                new FilePickerFileType("AutoCAD Drawing (.dwg, .dxf)") { Patterns = ["*.dwg", "*.dxf"] },
                 new FilePickerFileType("SVG / WinCC SVGHMI") { Patterns = ["*.svg", "*.svghmi"] },
                 FilePickerFileTypes.All
             ]
@@ -90,6 +92,28 @@ public sealed partial class MainWindow : Window
         var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
         if (paths.Count > 0)
             ViewModel.ImportExternalFiles(paths);
+    }
+
+    private async void OnOpenCadClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open AutoCAD .dwg or .dxf Drawing for SCADA Optimization",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("AutoCAD Drawing (.dwg, .dxf)") { Patterns = ["*.dwg", "*.dxf"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        string? path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            ViewModel.LoadCadFile(path);
+            ViewModel.SelectedCenterTabIndex = 2;
+        }
     }
 
     private async void OnLoadThemeClick(object? sender, RoutedEventArgs e)

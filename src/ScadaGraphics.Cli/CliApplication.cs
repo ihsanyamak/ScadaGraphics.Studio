@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.Json;
+using ScadaGraphics.Cad;
 using ScadaGraphics.Core.Catalog;
 using ScadaGraphics.Core.Export;
 using ScadaGraphics.Core.Export.Emf;
+using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Ir;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
@@ -32,6 +34,8 @@ public static class CliApplication
                 "list" => RunList(rest, stdout),
                 "generate" => RunGenerate(rest, stdout, stderr),
                 "lint" => RunLint(rest, stdout, stderr),
+                "cad-import" => RunCadImport(rest, stdout, stderr),
+                "bind" => RunBind(rest, stdout, stderr),
                 "vault" => RunVault(rest, stdout, stderr),
                 "build" => RunBuild(rest, stdout, stderr),
                 _ => UnknownCommand(cmd, stderr)
@@ -82,7 +86,7 @@ public static class CliApplication
         var opts = ParseOptions(args, out List<string> pos);
         if (pos.Count == 0)
         {
-            stderr.WriteLine("Usage: scadagraphics generate <symbol-type> --out <file> [--theme isa101] [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte]");
+            stderr.WriteLine("Usage: scadagraphics generate <symbol-type> --out <file> [--theme isa101] [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa]");
             return 2;
         }
 
@@ -148,6 +152,25 @@ public static class CliApplication
             return 0;
         }
 
+        if (format is "wincc-oa" or "winccoa" or "oa")
+        {
+            WinCcOaPanelExportResult oa = WinCcOaPanelExporter.ExportPanel(svghmiXml, doc.DisplayName, theme, scale: Math.Max(1, scale), paramOverrides: overrides);
+            if (string.IsNullOrWhiteSpace(outPath))
+            {
+                stdout.WriteLine(oa.PanelXml);
+            }
+            else
+            {
+                EnsureParentDir(outPath);
+                File.WriteAllText(outPath, oa.PanelXml);
+                string ctlPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_dpConnect.ctl");
+                File.WriteAllText(ctlPath, oa.CtrlScript);
+                stdout.WriteLine($"Generated WinCC OA native XML panel ({oa.Shapes.Count} editable shapes): {Path.GetFullPath(outPath)}");
+                stdout.WriteLine($"Generated WinCC OA CTRL snippet: {ctlPath}");
+            }
+            return 0;
+        }
+
         if (string.IsNullOrWhiteSpace(outPath))
         {
             stderr.WriteLine($"Binary format '{format}' requires --out <file>.");
@@ -193,7 +216,7 @@ public static class CliApplication
                 return 0;
             }
             default:
-                stderr.WriteLine($"Unsupported format '{format}'. Expected: svghmi, svg, emf, png, bmp-chroma, bmp-matte.");
+                stderr.WriteLine($"Unsupported format '{format}'. Expected: svghmi, svg, emf, png, bmp-chroma, bmp-matte, wincc-oa.");
                 return 2;
         }
     }
@@ -310,10 +333,32 @@ public static class CliApplication
             {
                 if (pos.Count < 2)
                 {
-                    stderr.WriteLine("Usage: scadagraphics vault import <vault-dir> <file.svg|.svghmi> [--id <id>] [--category <cat>] [--widget]");
+                    stderr.WriteLine("Usage: scadagraphics vault import <vault-dir> <file.svg|.svghmi|.dxf|.dwg> [--id <id>] [--category <cat>] [--widget]");
                     return 2;
                 }
                 SymbolVault vault = SymbolVaultService.OpenVault(pos[0]);
+                string importExt = Path.GetExtension(pos[1]).ToLowerInvariant();
+                if (importExt is ".dwg" or ".dxf")
+                {
+                    CadImportResult cadRes = CadImporter.Import(pos[1]);
+                    string baseName = Path.GetFileNameWithoutExtension(pos[1]);
+                    bool cadSanitize = !opts.ContainsKey("no-sanitize");
+                    bool cadWrapWidget = opts.ContainsKey("widget") || cadSanitize;
+                    var (cadEntry, cadSan) = SymbolVaultService.ImportXmlContent(
+                        vault,
+                        cadRes.SvgXml,
+                        baseName,
+                        customId: opts.GetValueOrDefault("id"),
+                        category: opts.GetValueOrDefault("category") ?? "CAD",
+                        description: $"Imported from {Path.GetFileName(pos[1])} ({cadRes.Stats.RawEntityCount} CAD entities -> {cadRes.Stats.OutputElementCount} SVG elements, {FormatDeltaPercent(cadRes.Stats.SizeReductionPercent)}).",
+                        tags: ["cad", importExt.TrimStart('.')],
+                        sourceKind: VaultSymbolSourceKind.ImportedCad,
+                        autoSanitize: cadSanitize,
+                        wrapAsWidget: cadWrapWidget);
+                    stdout.WriteLine($"Imported CAD '{cadEntry.Id}' into vault '{vault.RootDirectory}'. Entities: {cadRes.Stats.RawEntityCount} -> {cadRes.Stats.OutputElementCount} | Size: {cadRes.Stats.OutputBytes} B ({FormatDeltaPercent(cadRes.Stats.SizeReductionPercent)}). Errors: {cadSan?.RemainingDiagnostics.ErrorCount ?? 0}.");
+                    return 0;
+                }
+
                 bool sanitize = !opts.ContainsKey("no-sanitize");
                 bool wrapWidget = opts.ContainsKey("widget") || pos[1].EndsWith(".svghmi", StringComparison.OrdinalIgnoreCase);
                 var (entry, sres) = SymbolVaultService.ImportExternalFile(
@@ -333,7 +378,7 @@ public static class CliApplication
         var opts = ParseOptions(args, out List<string> pos);
         if (pos.Count == 0 || !opts.TryGetValue("out", out string? outDir) || string.IsNullOrWhiteSpace(outDir))
         {
-            stderr.WriteLine("Usage: scadagraphics build <vault-dir> [--pack <pack.json|pack-id>] [--target wincc-unified|wincc-rtprof|wincc-rtprof-legacy|wincc-classic|citect|ignition] --out <dir>");
+            stderr.WriteLine("Usage: scadagraphics build <vault-dir> [--pack <pack.json|pack-id>] [--target wincc-unified|wincc-rtprof|wincc-rtprof-legacy|wincc-classic|wincc-oa|citect|ignition] --out <dir>");
             return 2;
         }
 
@@ -408,10 +453,299 @@ public static class CliApplication
         "wincc-rtprof" or "wincc-rtprof-v20" or "rtprof" or "rtprof-v20" => ScadaTarget.WinCcRtProfV20,
         "wincc-rtprof-legacy" or "rtprof-legacy" or "comfort" => ScadaTarget.WinCcRtProfLegacy,
         "wincc-classic" or "wincc-v7" or "wincc-v8" => ScadaTarget.WinCcClassic,
+        "wincc-oa" or "winccoa" or "oa" => ScadaTarget.WinCcOa,
         "citect" or "citect-classic" => ScadaTarget.CitectClassic,
         "ignition" or "web" or "ignition-web" => ScadaTarget.IgnitionWeb,
-        _ => throw new ArgumentException($"Unknown SCADA target '{raw}'. Valid: wincc-unified, wincc-rtprof, wincc-rtprof-legacy, wincc-classic, citect, ignition.")
+        _ => throw new ArgumentException($"Unknown SCADA target '{raw}'. Valid: wincc-unified, wincc-rtprof, wincc-rtprof-legacy, wincc-classic, wincc-oa, citect, ignition.")
     };
+
+    private static int RunCadImport(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        var opts = ParseOptions(args, out List<string> pos);
+        if (pos.Count == 0)
+        {
+            stderr.WriteLine("Usage: scadagraphics cad-import <file.dwg|.dxf> [--inspect] [--out <file.svg|.svghmi|.xml>] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>] [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge] [--size 256] [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--badges] [--theme isa101] [--vault <dir>] [--json]");
+            return 2;
+        }
+
+        string filePath = pos[0];
+        if (!File.Exists(filePath))
+        {
+            stderr.WriteLine($"CAD file not found: {filePath}");
+            return 1;
+        }
+
+        CadLoadedDocument loaded = CadImporter.Load(filePath);
+        if (opts.ContainsKey("inspect"))
+        {
+            if (opts.ContainsKey("json"))
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(loaded.Summary, SymbolVault.JsonOptions));
+            }
+            else
+            {
+                stdout.WriteLine($"CAD Drawing: {loaded.Summary.FileName} ({loaded.Summary.Format} {loaded.Summary.CadVersion})");
+                stdout.WriteLine($"ModelSpace entities: {loaded.Summary.TotalModelSpaceEntities}");
+                stdout.WriteLine($"Layers ({loaded.Summary.Layers.Count}):");
+                foreach (CadLayerInfo l in loaded.Summary.Layers)
+                    stdout.WriteLine($"  {l.Name,-28} {l.EntityCount,6} entities  {l.ColorHex}  {(l.IsNoisyByDefault ? "[NOISY]" : "")}{(l.IsFrozen || !l.IsOn ? " [HIDDEN]" : "")}");
+                stdout.WriteLine($"Blocks ({loaded.Summary.Blocks.Count}):");
+                foreach (CadBlockInfo b in loaded.Summary.Blocks)
+                    stdout.WriteLine($"  {b.Name,-28} {b.EntityCount,6} entities");
+            }
+            return 0;
+        }
+
+        var cadOpts = new CadImportOptions
+        {
+            BlockName = opts.GetValueOrDefault("block"),
+            FilterNoisyLayers = !opts.ContainsKey("no-filter-noisy"),
+            SkipHiddenLayers = !opts.ContainsKey("include-hidden"),
+            IncludeText = !opts.ContainsKey("no-text"),
+            IncludeHatches = !opts.ContainsKey("no-hatches"),
+            MergePathsByStyle = !opts.ContainsKey("no-merge"),
+            DecimalPlaces = TryGetInt(opts, "decimals", 1)
+        };
+
+        if (TryGetDouble(opts, "tolerance", out double tol))
+            cadOpts.SimplifyTolerance = tol;
+        if (TryGetDouble(opts, "min-feature", out double minFeat))
+            cadOpts.MinFeatureSize = minFeat;
+        if (TryGetDouble(opts, "size", out double sz))
+            cadOpts.TargetSize = sz;
+
+        if (opts.TryGetValue("layers", out string? incLayers) && !string.IsNullOrWhiteSpace(incLayers))
+            cadOpts.IncludedLayers = new HashSet<string>(incLayers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+
+        if (opts.TryGetValue("exclude-layers", out string? excLayers) && !string.IsNullOrWhiteSpace(excLayers))
+            cadOpts.ExcludedLayers = new HashSet<string>(excLayers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+
+        CadImportResult res = CadImporter.Import(loaded, cadOpts);
+        string outputXml = res.SvgXml;
+        DynamicBindResult? bindRes = null;
+
+        string? outPath = opts.GetValueOrDefault("out");
+        string? outExt = string.IsNullOrWhiteSpace(outPath) ? null : Path.GetExtension(outPath).ToLowerInvariant();
+        ScadaTheme theme = ScadaThemeRegistry.Resolve(opts.GetValueOrDefault("theme") ?? "isa101");
+        string widgetName = Path.GetFileNameWithoutExtension(filePath);
+
+        if (opts.TryGetValue("bind", out string? bindStr) && !string.IsNullOrWhiteSpace(bindStr))
+        {
+            DynamicBindMode mode = ParseBindMode(bindStr);
+            var (targetKind, targetSel) = ParseBindTarget(opts.GetValueOrDefault("target"));
+            bindRes = SvgDynamicBinder.ApplyBinding(outputXml, new DynamicBindOptions
+            {
+                Mode = mode,
+                TargetKind = targetKind,
+                TargetSelector = targetSel,
+                ParameterName = opts.GetValueOrDefault("param"),
+                DefaultColorHex = opts.GetValueOrDefault("color"),
+                AddIsaStatusBadges = opts.ContainsKey("badges"),
+                Theme = theme,
+                WidgetName = widgetName,
+                DtdVersion = ParseDtd(opts.GetValueOrDefault("dtd"))
+            });
+            outputXml = bindRes.BoundXml;
+        }
+        else if (outExt == ".svghmi")
+        {
+            SanitizeResult san = SvgHmiSanitizer.Sanitize(outputXml, wrapAsWidget: true, widgetName: widgetName, dtdVersion: ParseDtd(opts.GetValueOrDefault("dtd")));
+            outputXml = san.SanitizedXml;
+        }
+
+        if (opts.TryGetValue("vault", out string? vaultDir) && !string.IsNullOrWhiteSpace(vaultDir))
+        {
+            SymbolVault vault = SymbolVaultService.OpenVault(vaultDir);
+            var (entry, _) = SymbolVaultService.ImportXmlContent(
+                vault,
+                outputXml,
+                widgetName,
+                customId: opts.GetValueOrDefault("id"),
+                category: opts.GetValueOrDefault("category") ?? "CAD",
+                description: $"Imported from {Path.GetFileName(filePath)} ({res.Stats.RawEntityCount} -> {res.Stats.OutputElementCount}, -{res.Stats.SizeReductionPercent:0.0}%).",
+                tags: ["cad", loaded.Summary.Format.ToLowerInvariant()],
+                sourceKind: VaultSymbolSourceKind.ImportedCad,
+                autoSanitize: bindRes is null,
+                wrapAsWidget: true);
+            if (!opts.ContainsKey("json"))
+                stdout.WriteLine($"Added CAD symbol '{entry.Id}' to vault '{vault.RootDirectory}'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            EnsureParentDir(outPath);
+            if (outExt == ".xml")
+            {
+                WinCcOaPanelExportResult oa = WinCcOaPanelExporter.ExportPanel(outputXml, widgetName, theme);
+                File.WriteAllText(outPath, oa.PanelXml);
+                string ctlPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_dpConnect.ctl");
+                File.WriteAllText(ctlPath, oa.CtrlScript);
+                if (!opts.ContainsKey("json"))
+                    stdout.WriteLine($"Exported WinCC OA panel ({oa.Shapes.Count} native shapes): {Path.GetFullPath(outPath)}");
+            }
+            else
+            {
+                File.WriteAllText(outPath, outputXml);
+            }
+        }
+        else if (!opts.ContainsKey("json") && !opts.ContainsKey("vault"))
+        {
+            stdout.WriteLine(outputXml);
+            return bindRes is { LintReport.IsValid: false } ? 1 : 0;
+        }
+
+        if (opts.ContainsKey("json"))
+        {
+            var payload = new
+            {
+                stats = res.Stats,
+                boundElements = bindRes?.BoundElementCount ?? 0,
+                lintErrors = bindRes?.LintReport.ErrorCount ?? 0,
+                outputPath = outPath is not null ? Path.GetFullPath(outPath) : null
+            };
+            stdout.WriteLine(JsonSerializer.Serialize(payload, SymbolVault.JsonOptions));
+        }
+        else
+        {
+            CadImportStats s = res.Stats;
+            stdout.WriteLine($"CAD Import: {loaded.Summary.FileName} [{s.SourceBlockName}] -> {(outPath is not null ? Path.GetFullPath(outPath) : "(memory)")}");
+            stdout.WriteLine($"  Entities : {s.RawEntityCount} raw -> {s.FilteredEntityCount} kept -> {s.OutputElementCount} SVG elements");
+            stdout.WriteLine($"  Vertices : {s.RawVertexCount} -> {s.OptimizedVertexCount} ({FormatDeltaPercent(s.VertexReductionPercent)})");
+            stdout.WriteLine($"  Size     : {s.RawEstimatedSvgBytes / 1024.0:0.1} KB est -> {s.OutputBytes / 1024.0:0.1} KB ({FormatDeltaPercent(s.SizeReductionPercent)})");
+            if (s.DroppedNoisyLayers.Count > 0)
+                stdout.WriteLine($"  Filtered noisy layers: {string.Join(", ", s.DroppedNoisyLayers)}");
+            if (bindRes is not null)
+                stdout.WriteLine($"  Dynamic binding: {bindRes.BoundElementCount} element(s) bound | XSD errors: {bindRes.LintReport.ErrorCount}");
+        }
+
+        return bindRes is { LintReport.IsValid: false } ? 1 : 0;
+    }
+
+    private static int RunBind(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        var opts = ParseOptions(args, out List<string> pos);
+        if (pos.Count == 0)
+        {
+            stderr.WriteLine("Usage: scadagraphics bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] [--mode body-color|stroke-color|state-fill|state-stroke|fill-level] [--target all|layer:<id>|fill:<#hex>|stroke:<#hex>|id:<id>] [--param <name>] [--color <#hex>] [--badges] [--theme isa101] --out <file.svghmi>");
+            return 2;
+        }
+
+        string filePath = pos[0];
+        if (!File.Exists(filePath))
+        {
+            stderr.WriteLine($"File not found: {filePath}");
+            return 1;
+        }
+
+        string ext = Path.GetExtension(filePath).ToLowerInvariant();
+        string xml = ext is ".dwg" or ".dxf"
+            ? CadImporter.Import(filePath).SvgXml
+            : File.ReadAllText(filePath);
+        if (opts.ContainsKey("inspect"))
+        {
+            IReadOnlyList<BindableTargetInfo> targets = SvgDynamicBinder.InspectTargets(xml);
+            if (opts.ContainsKey("json"))
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(targets, SymbolVault.JsonOptions));
+            }
+            else
+            {
+                stdout.WriteLine($"Bindable targets in '{Path.GetFileName(filePath)}' ({targets.Count}):");
+                foreach (BindableTargetInfo t in targets)
+                    stdout.WriteLine($"  [{t.Kind,-12}] {t.Selector,-26} {t.ElementCount,4} shapes  {(t.SampleColorHex ?? "none"),-8}  {(t.HasClosedShapes ? "closed" : "open")} {(t.IsAlreadyBound ? "[BOUND]" : "")}");
+            }
+            return 0;
+        }
+
+        string modeStr = opts.GetValueOrDefault("mode") ?? "body-color";
+        DynamicBindMode mode = ParseBindMode(modeStr);
+        var (targetKind, targetSel) = ParseBindTarget(opts.GetValueOrDefault("target"));
+        ScadaTheme theme = ScadaThemeRegistry.Resolve(opts.GetValueOrDefault("theme") ?? "isa101");
+
+        DynamicBindResult result = SvgDynamicBinder.ApplyBinding(xml, new DynamicBindOptions
+        {
+            Mode = mode,
+            TargetKind = targetKind,
+            TargetSelector = targetSel,
+            ParameterName = opts.GetValueOrDefault("param"),
+            DefaultColorHex = opts.GetValueOrDefault("color"),
+            AddIsaStatusBadges = opts.ContainsKey("badges"),
+            Theme = theme,
+            WidgetName = Path.GetFileNameWithoutExtension(filePath),
+            DtdVersion = ParseDtd(opts.GetValueOrDefault("dtd"))
+        });
+
+        string? outPath = opts.GetValueOrDefault("out");
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            EnsureParentDir(outPath);
+            File.WriteAllText(outPath, result.BoundXml);
+        }
+        else if (!opts.ContainsKey("json"))
+        {
+            stdout.WriteLine(result.BoundXml);
+            return result.LintReport.IsValid ? 0 : 1;
+        }
+
+        if (opts.ContainsKey("json"))
+        {
+            var payload = new
+            {
+                boundElements = result.BoundElementCount,
+                parametersAdded = result.ParametersAdded,
+                notes = result.Notes,
+                lintErrors = result.LintReport.ErrorCount,
+                lintWarnings = result.LintReport.WarningCount,
+                outputPath = outPath is not null ? Path.GetFullPath(outPath) : null
+            };
+            stdout.WriteLine(JsonSerializer.Serialize(payload, SymbolVault.JsonOptions));
+        }
+        else
+        {
+            stdout.WriteLine($"Bound '{Path.GetFileName(filePath)}' ({mode}) -> '{Path.GetFullPath(outPath!)}'");
+            foreach (string n in result.Notes)
+                stdout.WriteLine($"  + {n}");
+            stdout.WriteLine($"  Portal V20 XSD Lint: {result.LintReport.ErrorCount} error(s), {result.LintReport.WarningCount} warning(s).");
+        }
+
+        return result.LintReport.IsValid ? 0 : 1;
+    }
+
+    public static DynamicBindMode ParseBindMode(string raw) => raw.Trim().ToLowerInvariant() switch
+    {
+        "body-color" or "bodycolor" or "direct-body-color" or "fill" => DynamicBindMode.DirectBodyColor,
+        "stroke-color" or "strokecolor" or "direct-stroke-color" or "stroke" => DynamicBindMode.DirectStrokeColor,
+        "state-fill" or "statecolorfill" or "state" => DynamicBindMode.StateColorFill,
+        "state-stroke" or "statecolorstroke" => DynamicBindMode.StateColorStroke,
+        "fill-level" or "filllevel" or "fill-level-clip" => DynamicBindMode.FillLevelClip,
+        _ => throw new ArgumentException($"Unknown bind mode '{raw}'. Valid: body-color, stroke-color, state-fill, state-stroke, fill-level.")
+    };
+
+    private static (BindTargetKind Kind, string? Selector) ParseBindTarget(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Equals("all", StringComparison.OrdinalIgnoreCase) || raw == "*")
+            return (BindTargetKind.AllShapes, "*");
+
+        int colon = raw.IndexOf(':');
+        if (colon > 0)
+        {
+            string prefix = raw[..colon].Trim().ToLowerInvariant();
+            string sel = raw[(colon + 1)..].Trim();
+            return prefix switch
+            {
+                "layer" or "group" or "g" => (BindTargetKind.LayerOrGroup, sel),
+                "fill" => (BindTargetKind.FillColor, sel),
+                "stroke" => (BindTargetKind.StrokeColor, sel),
+                "id" or "shape" => (BindTargetKind.ElementId, sel),
+                _ => (BindTargetKind.LayerOrGroup, raw.Trim())
+            };
+        }
+
+        if (raw.Trim().StartsWith('#'))
+            return (BindTargetKind.FillColor, raw.Trim());
+
+        return (BindTargetKind.LayerOrGroup, raw.Trim());
+    }
 
     private static SvgHmiDtdVersion ParseDtd(string? raw) => (raw ?? "svg14").Trim().ToLowerInvariant() switch
     {
@@ -431,13 +765,15 @@ public static class CliApplication
             ".emf" => "emf",
             ".png" => "png",
             ".bmp" => "bmp-chroma",
+            ".xml" => "wincc-oa",
             _ => null
         };
     }
 
     private static readonly HashSet<string> BooleanFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "fix", "widget", "json", "no-seed", "no-sanitize", "help"
+        "fix", "widget", "json", "no-seed", "no-sanitize", "help",
+        "inspect", "badges", "no-filter-noisy", "include-hidden", "no-text", "no-hatches", "no-merge"
     };
 
     private static Dictionary<string, string?> ParseOptions(string[] args, out List<string> positionals)
@@ -489,6 +825,11 @@ public static class CliApplication
             ? v
             : fallback;
 
+    private static string FormatDeltaPercent(double reductionPercent) =>
+        reductionPercent >= 0
+            ? $"-{reductionPercent:0.0}%"
+            : $"+{Math.Abs(reductionPercent):0.0}%";
+
     private static void EnsureParentDir(string path)
     {
         string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -505,13 +846,20 @@ public static class CliApplication
         stdout.WriteLine("  generate <symbol-type> [--theme isa101|classic-wincc|dark-control-room|<theme.json>]");
         stdout.WriteLine("           [--state 0..5] [--fill 0..100] [--position 0..100] [--rotation 0|90|180|270]");
         stdout.WriteLine("           [--label <tag>] [--dtd svg14|svg18|svg19] [--size 128] [--scale 1..4]");
-        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte] --out <file>");
+        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa] --out <file>");
         stdout.WriteLine("  lint <file.svg|.svghmi> [--widget] [--fix] [--out <fixed-file>] [--json]");
+        stdout.WriteLine("  cad-import <file.dwg|.dxf> [--inspect] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>]");
+        stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge]");
+        stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--badges]");
+        stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml>");
+        stdout.WriteLine("  bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] --mode body-color|stroke-color|state-fill|state-stroke|fill-level");
+        stdout.WriteLine("       [--target all|layer:<id>|fill:<#hex>|stroke:<#hex>|id:<id>] [--param <name>] [--color <#hex>]");
+        stdout.WriteLine("       [--badges] [--theme <id>] --out <file.svghmi>");
         stdout.WriteLine("  vault init <dir> [--name <name>] [--theme isa101] [--no-seed]");
         stdout.WriteLine("  vault list <dir> [--search <q>] [--category <cat>] [--json]");
-        stdout.WriteLine("  vault import <dir> <file.svg|.svghmi> [--id <id>] [--category <cat>] [--widget]");
+        stdout.WriteLine("  vault import <dir> <file.svg|.svghmi|.dxf|.dwg> [--id <id>] [--category <cat>] [--widget]");
         stdout.WriteLine("  build <vault-dir> [--pack <pack-id|pack.json>]");
-        stdout.WriteLine("        [--target wincc-unified|wincc-rtprof|wincc-rtprof-legacy|wincc-classic|citect|ignition]");
+        stdout.WriteLine("        [--target wincc-unified|wincc-rtprof|wincc-rtprof-legacy|wincc-classic|wincc-oa|citect|ignition]");
         stdout.WriteLine("        [--theme <id|path>] [--citect-mode chroma|matte] [--size 128] --out <dir>");
     }
 }

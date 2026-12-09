@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using ScadaGraphics.Core.Export.Emf;
+using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
 using ScadaGraphics.Core.Themes;
@@ -14,6 +15,7 @@ public enum ScadaTarget
     WinCcRtProfV20,
     WinCcRtProfLegacy,
     WinCcClassic,
+    WinCcOa,
     CitectClassic,
     IgnitionWeb
 }
@@ -177,6 +179,23 @@ public static class ScadaExportService
                     break;
                 }
 
+                case ScadaTarget.WinCcOa:
+                {
+                    WinCcOaPanelExportResult oa = WinCcOaPanelExporter.ExportPanel(svghmiXml, sym.DisplayName, theme);
+                    string panelPath = Path.Combine(outDir, "panels", "objects", categoryFolder, $"{sym.Id}.xml");
+                    WriteText(panelPath, oa.PanelXml, outDir, filesWritten);
+
+                    string ctrlPath = Path.Combine(outDir, "scripts", "libs", categoryFolder, $"{sym.Id}_dpConnect.ctl");
+                    WriteText(ctrlPath, oa.CtrlScript, outDir, filesWritten);
+
+                    string svgPath = Path.Combine(outDir, "pictures", "svg", categoryFolder, $"{sym.Id}.svg");
+                    WriteText(svgPath, oa.CleanSvg, outDir, filesWritten);
+
+                    if (oa.Shapes.Count == 0)
+                        warnings.Add($"[{sym.Id}] WinCC OA export emitted 0 vector shapes.");
+                    break;
+                }
+
                 case ScadaTarget.CitectClassic:
                 {
                     ExportStateRotationMatrix(
@@ -215,6 +234,12 @@ public static class ScadaExportService
         if (pack.Target == ScadaTarget.CitectClassic)
         {
             WriteCitectImportHelperScript(outDir, pack, graphicListEntries, filesWritten);
+        }
+
+        // Write WinCC OA deployment guide
+        if (pack.Target == ScadaTarget.WinCcOa)
+        {
+            WriteWinCcOaDeployGuide(outDir, pack, symbols, filesWritten);
         }
 
         // Write top-level manifest.json
@@ -367,6 +392,26 @@ public static class ScadaExportService
         }
         sb.AppendLine("WScript.Echo \"Imported \" & " + entries.Count + " & \" symbols into Citect library.\"");
         WriteText(Path.Combine(outDir, "import-citect.vbs"), sb.ToString(), outDir, filesWritten);
+    }
+
+    private static void WriteWinCcOaDeployGuide(
+        string outDir, ProjectExportPack pack, IReadOnlyList<VaultSymbolEntry> symbols, List<string> filesWritten)
+    {
+        var md = new StringBuilder();
+        md.AppendLine($"# SIMATIC WinCC OA Native Panel Deployment — {pack.Name}");
+        md.AppendLine();
+        md.AppendLine("Copy these folders directly into your WinCC OA project directory (`<ProjectDir>/`):");
+        md.AppendLine("- `panels/objects/<Category>/<id>.xml` — Native editable WinCC OA XML panels (`RECTANGLE`, `ELLIPSE`, `POLYGON`, `LINE`, `PRIMITIVE_TEXT`) supporting GEDI editing and dynamic `backCol` / `foreCol` recoloring.");
+        md.AppendLine("- `scripts/libs/<Category>/<id>_dpConnect.ctl` — Ready-to-use CTRL `dpConnect` + `setValue(..., \"backCol\", ...)` helper snippets.");
+        md.AppendLine("- `pictures/svg/<Category>/<id>.svg` — Clean semantic-ID standard SVG assets.");
+        md.AppendLine();
+        md.AppendLine("## Dollar Parameters Supported by Exported Panels");
+        md.AppendLine("- `$dpState` — Integer Datapoint Element (`0=Stopped`, `1=Running`, `2=Fault`, `3=Warning`, `4=Manual`, `5=Bypass`).");
+        md.AppendLine("- `$backCol` — Direct WinCC OA color override for dynamic fill shapes (e.g. `{34,197,94}` or `STD_device_on`).");
+        md.AppendLine("- `$foreCol` — Direct WinCC OA color override for stroke/outline shapes.");
+        md.AppendLine();
+        md.AppendLine($"Exported **{symbols.Count}** symbol panel(s).");
+        WriteText(Path.Combine(outDir, "README-wincc-oa.md"), md.ToString(), outDir, filesWritten);
     }
 
     private static ScadaTheme ResolveTheme(SymbolVault vault, string themeId)

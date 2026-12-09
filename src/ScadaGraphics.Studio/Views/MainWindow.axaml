@@ -4,6 +4,7 @@
         xmlns:vault="using:ScadaGraphics.Core.Vault"
         xmlns:svg="using:ScadaGraphics.Core.SvgHmi"
         xmlns:themes="using:ScadaGraphics.Core.Themes"
+        xmlns:cad="using:ScadaGraphics.Cad"
         x:Class="ScadaGraphics.Studio.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="ScadaGraphics.Studio — Multi-SCADA Vector Generator, .svghmi Simulator &amp; Symbol Vault"
@@ -18,7 +19,7 @@
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <Button Classes="toolbar" Content="Open Vault" Click="OnOpenVaultClick" />
           <Button Classes="toolbar" Content="New Vault" Click="OnNewVaultClick" />
-          <Button Classes="toolbar" Content="Import .svg/.svghmi" Click="OnImportFileClick" />
+          <Button Classes="toolbar" Content="Import SVG/CAD" Click="OnImportFileClick" />
           <Button Classes="toolbar" Content="Clone Variant" Command="{Binding CloneVariantCommand}" />
           <Border Width="1" Background="#2E3B4E" Margin="4,2" />
           <TextBlock Text="Theme:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" />
@@ -87,7 +88,7 @@
           <TextBlock Grid.Row="4" Classes="section-title" Text="PROJECT EXPORT PACKS" Margin="0,10,0,6" />
           <Border Grid.Row="5" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4" Padding="6">
             <DockPanel>
-              <TextBlock DockPanel.Dock="Bottom" Text="Tip: Drop external .svg/.svghmi files anywhere to import &amp; auto-sanitize." FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="2,6,2,0" />
+              <TextBlock DockPanel.Dock="Bottom" Text="Tip: Drop external .svg, .svghmi, .dxf, or .dwg files anywhere to import &amp; optimize." FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="2,6,2,0" />
               <ListBox ItemsSource="{Binding VaultPacks}" SelectedItem="{Binding SelectedPack}" Background="Transparent">
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vault:ProjectExportPack">
@@ -149,6 +150,18 @@
                     <TextBlock Grid.Column="6" Text="PV:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
                     <TextBox Grid.Column="7" Text="{Binding ProcessValue}" FontSize="11.5" />
                   </Grid>
+
+                  <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="BodyColor Test:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,8,0" />
+                    <Button Classes="chip" Content="Gray" Background="#98A2AD" Foreground="#111827" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#98A2AD" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Green" Background="#22C55E" Foreground="#052E16" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#22C55E" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Red" Background="#DC2626" Foreground="#FFFFFF" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#DC2626" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Amber" Background="#EAB308" Foreground="#111827" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#EAB308" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Blue" Background="#2563EB" Foreground="#FFFFFF" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#2563EB" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Purple" Background="#7C3AED" Foreground="#FFFFFF" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="#7C3AED" Margin="0,0,8,0" />
+                    <TextBox Width="82" Text="{Binding QuickBodyColorHex}" FontSize="11" Padding="4,2" MinHeight="24" Margin="0,0,4,0" />
+                    <Button Classes="chip" Content="Apply Hex" Command="{Binding ApplyQuickBodyColorCommand}" CommandParameter="{Binding QuickBodyColorHex}" />
+                  </WrapPanel>
                 </StackPanel>
               </Border>
 
@@ -219,16 +232,166 @@
               </ScrollViewer>
             </DockPanel>
           </TabItem>
+
+          <!-- TAB 3: AutoCAD .DWG / .DXF Importer & SCADA Size Optimizer -->
+          <TabItem Header="CAD Import (.dwg/.dxf)">
+            <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="0,8,0,0">
+              <!-- CAD Header & Block Picker -->
+              <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+                  <Button Grid.Column="0" Classes="accent" Content="Open .dwg / .dxf" Click="OnOpenCadClick" Margin="0,0,10,0" />
+                  <TextBlock Grid.Column="1" Text="{Binding CadLoadedTitle}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="Block:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="10,0,6,0" />
+                  <ComboBox Grid.Column="3" Width="180" ItemsSource="{Binding CadBlocks}" SelectedItem="{Binding SelectedCadBlock}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="cad:CadBlockInfo">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+              </Border>
+
+              <!-- Live Size Reduction Telemetry Banner -->
+              <Border Grid.Row="1" Background="#111C2A" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,0,0,8">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="{Binding CadStatsHeadline}" FontSize="12.5" FontWeight="Bold" Foreground="#34D399" />
+                  <TextBlock Text="{Binding CadStatsDetail}" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+
+              <!-- Split: Left Layers & Optimizer Sliders | Right Live CAD Preview -->
+              <Grid Grid.Row="2" ColumnDefinitions="265,10,*">
+                <Border Grid.Column="0" Background="#131A24" BorderBrush="#243041" BorderThickness="1" CornerRadius="6" Padding="8">
+                  <Grid RowDefinitions="Auto,*,Auto">
+                    <StackPanel Grid.Row="0" Spacing="5" Margin="0,0,0,6">
+                      <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Grid.Column="0" Classes="section-title" Text="CAD LAYERS" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="chip" Content="Clean" Command="{Binding SelectCleanCadLayersCommand}" Margin="0,0,4,0" />
+                        <Button Grid.Column="2" Classes="chip" Content="All" Command="{Binding SelectAllCadLayersCommand}" />
+                      </Grid>
+                      <CheckBox Content="Auto-filter noisy layers (DIM/BORDER/DEFPOINTS)" IsChecked="{Binding CadFilterNoisyLayers}" FontSize="10.5" />
+                    </StackPanel>
+
+                    <ListBox Grid.Row="1" MinHeight="72" ItemsSource="{Binding CadLayers}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:CadLayerToggleItem">
+                          <Grid ColumnDefinitions="Auto,10,*,Auto,Auto" Margin="0,1">
+                            <CheckBox Grid.Column="0" IsChecked="{Binding IsIncluded}" MinWidth="0" Padding="0" />
+                            <Border Grid.Column="1" Width="8" Height="8" CornerRadius="4" Background="{Binding ColorBrush}" VerticalAlignment="Center" Margin="2,0,4,0" />
+                            <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="11" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding BadgeText}" FontSize="9.5" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center" Margin="4,0" />
+                            <TextBlock Grid.Column="4" Text="{Binding EntityCount}" FontSize="10.5" Foreground="#64748B" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- Size Optimizer Controls -->
+                    <ScrollViewer Grid.Row="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                      <StackPanel Spacing="5">
+                        <TextBlock Classes="section-title" Text="SIZE OPTIMIZER (RDP + CULLING)" />
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Grid.Column="0" Text="RDP Simplify Tolerance:" FontSize="11" Foreground="#94A3B8" />
+                          <TextBlock Grid.Column="1" Text="{Binding CadSimplifyTolerance, StringFormat='{}{0:0.00} px'}" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
+                        </Grid>
+                        <Slider Minimum="0" Maximum="4" Value="{Binding CadSimplifyTolerance}" />
+
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Grid.Column="0" Text="Min Feature Size:" FontSize="11" Foreground="#94A3B8" />
+                          <TextBlock Grid.Column="1" Text="{Binding CadMinFeatureSize, StringFormat='{}{0:0.00} px'}" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
+                        </Grid>
+                        <Slider Minimum="0" Maximum="3" Value="{Binding CadMinFeatureSize}" />
+
+                        <Grid ColumnDefinitions="*,70">
+                          <TextBlock Grid.Column="0" Text="Coord Precision (decimals):" VerticalAlignment="Center" FontSize="11" Foreground="#94A3B8" />
+                          <ComboBox Grid.Column="1" ItemsSource="{Binding CadDecimalOptions}" SelectedItem="{Binding CadDecimalPlaces}" />
+                        </Grid>
+
+                        <WrapPanel Orientation="Horizontal">
+                          <CheckBox Content="Merge paths" IsChecked="{Binding CadMergePaths}" FontSize="11" Margin="0,0,10,0" />
+                          <CheckBox Content="Remap white" IsChecked="{Binding CadRemapWhiteLines}" FontSize="11" Margin="0,0,10,0" />
+                          <CheckBox Content="Text" IsChecked="{Binding CadIncludeText}" FontSize="11" Margin="0,0,10,0" />
+                          <CheckBox Content="Hatches" IsChecked="{Binding CadIncludeHatches}" FontSize="11" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </ScrollViewer>
+                  </Grid>
+                </Border>
+
+                <!-- Live CAD Preview Canvas -->
+                <Border Grid.Column="2" Background="{Binding CanvasBackgroundBrush}" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                  <Image Source="{Binding CadPreviewBitmap}" Stretch="Uniform" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+
+              <!-- 1-Click Import to Vault Footer -->
+              <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,8,0,0">
+                <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                  <TextBlock Grid.Column="0" Text="Auto-Bind on Import:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,8,0" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding CadAutoBindOptions}" SelectedItem="{Binding SelectedCadAutoBind}" Margin="0,0,10,0">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:CadAutoBindOption">
+                        <TextBlock Text="{Binding Label}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Button Grid.Column="2" Classes="accent" Content="Import Optimized to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
+                </Grid>
+              </Border>
+            </Grid>
+          </TabItem>
         </TabControl>
       </Border>
 
       <GridSplitter Grid.Column="3" Background="#1F2937" ResizeDirection="Columns" />
 
-      <!-- RIGHT PANE: Parameters, Bindings, XML Source & Siemens XSD Linter -->
+      <!-- RIGHT PANE: Dynamic Binder, Parameters, XML Source & Siemens XSD Linter -->
       <Border Grid.Column="4" Background="#131A24" BorderBrush="#243041" BorderThickness="1,0,0,0" Padding="10">
         <TabControl>
+          <!-- TAB 0: 1-Click Dynamic Color & State Binder -->
+          <TabItem Header="Binder">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="0,8,0,0">
+              <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,6">
+                <TextBlock Classes="section-title" Text="1-CLICK DYNAMIC COLOR &amp; STATE BINDER" />
+                <TextBlock Text="Select any Layer, Group, Fill/Stroke Color, or Shape in the current drawing and bind it for dynamic WinCC / WinCC OA recoloring:" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+              </StackPanel>
+
+              <ListBox Grid.Row="1" ItemsSource="{Binding BindableTargets}" SelectedItem="{Binding SelectedBindTarget}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:BindableTargetItem">
+                    <Grid ColumnDefinitions="14,48,*,Auto" Margin="2,3">
+                      <Border Grid.Column="0" Width="10" Height="10" CornerRadius="5" Background="{Binding SwatchBrush}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding KindBadge}" FontSize="9.5" FontWeight="Bold" Foreground="#60A5FA" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" Text="{Binding StatusBadge}" FontSize="9.5" FontWeight="SemiBold" Foreground="#34D399" VerticalAlignment="Center" Margin="6,0,0,0" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+
+              <Border Grid.Row="2" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,8,0,6">
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="section-title" Text="1-CLICK BIND ACTIONS (PORTAL V20 XSD CLEAN)" />
+                  <Button Classes="accent" HorizontalAlignment="Stretch" Content="Bind BodyColor (Like WinCC Square BackColor)" Command="{Binding ApplyDirectBodyColorCommand}" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind StrokeColor (Dynamic Line/Outline Color)" Command="{Binding ApplyDirectStrokeColorCommand}" />
+                  <Grid ColumnDefinitions="*,6,*">
+                    <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="State 0..5 Fill" Command="{Binding ApplyStateFillCommand}" />
+                    <Button Grid.Column="2" Classes="toolbar" HorizontalAlignment="Stretch" Content="State 0..5 Stroke" Command="{Binding ApplyStateStrokeCommand}" />
+                  </Grid>
+                  <CheckBox Content="Inject Upright ISA-101 Status Badges (Fault/Warn/Man/Byp)" IsChecked="{Binding BinderAddIsaBadges}" FontSize="11" />
+                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind FillLevel (0–100% Container Clip Mask)" Command="{Binding ApplyFillLevelClipCommand}" />
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="3" Background="#0D1520" BorderBrush="#243041" BorderThickness="1" CornerRadius="4" Padding="8,6">
+                <TextBlock Text="{Binding BinderStatusText}" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap" />
+              </Border>
+            </Grid>
+          </TabItem>
+
           <!-- TAB 1: Parameters & Live RTPU Expression Tester -->
-          <TabItem Header="Parameters &amp; RTPU">
+          <TabItem Header="Params &amp; RTPU">
             <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="0,8,0,0">
               <TextBlock Grid.Row="0" Classes="section-title" Text="HMI PARAMETER DEFINITIONS (&lt;hmi:paramDef&gt;)" Margin="0,0,0,6" />
               <ListBox x:Name="ParametersListBox" Grid.Row="1" ItemsSource="{Binding Parameters}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">

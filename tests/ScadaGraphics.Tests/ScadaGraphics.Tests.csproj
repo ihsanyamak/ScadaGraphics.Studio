@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ScadaGraphics.Core\ScadaGraphics.Core.csproj" />
+    <ProjectReference Include="..\..\src\ScadaGraphics.Cad\ScadaGraphics.Cad.csproj" />
     <ProjectReference Include="..\..\src\ScadaGraphics.Rendering.Skia\ScadaGraphics.Rendering.Skia.csproj" />
     <ProjectReference Include="..\..\src\ScadaGraphics.Cli\ScadaGraphics.Cli.csproj" />
   </ItemGroup>
