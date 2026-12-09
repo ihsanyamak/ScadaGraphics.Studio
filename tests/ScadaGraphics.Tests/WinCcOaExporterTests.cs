@@ -302,4 +302,29 @@ public sealed class WinCcOaExporterTests : IDisposable
         Assert.Equal(0, CliApplication.Run(["generate", "silo-conical", "--format", "wincc-oa"], oaStdout, stderr));
         Assert.Contains("<panel version=\"14\">", oaStdout.ToString());
     }
+
+    [Fact]
+    public void WinCcOaV12_Et200SpCatalogSymbols_InteractiveClickedCtrl_AndCompanionDpl_WorkEndToEnd()
+    {
+        Assert.True(SymbolCatalog.All.Count >= 46);
+        string[] etIds = ["et200sp-di-indicator", "et200sp-dq-command", "et200sp-ai-trend-box", "et200sp-rio-module"];
+
+        foreach (string id in etIds)
+        {
+            var doc = SymbolCatalog.Generate(id, ScadaThemeRegistry.Isa101, "RIO-01");
+            string svghmi = SvgHmiCompiler.CompileWidget(doc);
+            Assert.True(SvgHmiLinter.Lint(svghmi, requireWidgetHeader: true).IsValid, $"{id} failed svghmi lint");
+
+            var oa = WinCcOaPanelExporter.ExportPanel(svghmi, doc.DisplayName, ScadaThemeRegistry.Isa101);
+            Assert.NotEmpty(oa.Shapes);
+            Assert.Contains("name=\"Clicked\"", oa.PanelXml);
+            Assert.Contains("ChildPanelOnCentral", oa.PanelXml);
+            Assert.Contains("dpSet(cmdDpe, !cur);", oa.PanelXml);
+            Assert.Contains("getDollarValue(\"$dpCmd\")", oa.PanelXml);
+            Assert.Contains("getDollarValue(\"$faceplate\")", oa.PanelXml);
+            Assert.Contains("V 4", oa.CompanionDpl);
+            Assert.Contains("\tState\t21#2", oa.CompanionDpl);
+            Assert.Contains("\tCmd\t23#3", oa.CompanionDpl);
+        }
+    }
 }

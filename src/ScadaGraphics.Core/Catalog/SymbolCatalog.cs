@@ -4,7 +4,7 @@ using ScadaGraphics.Core.Themes;
 namespace ScadaGraphics.Core.Catalog;
 
 /// <summary>
-/// Built-in parametric industrial symbol catalog (42 original ISA-101 / ISA-5.1 / ISO-10628 / IEC-60617 equipment generators).
+/// Built-in parametric industrial symbol catalog (46 original ISA-101 / ISA-5.1 / ISO-10628 / IEC-60617 / ET 200SP equipment generators).
 /// </summary>
 public static class SymbolCatalog
 {
@@ -17,6 +17,7 @@ public static class SymbolCatalog
         list.AddRange(BulkProcessGenerators.All());
         list.AddRange(FluidMechanicalGenerators.All());
         list.AddRange(ThermalAndElectricalGenerators.All());
+        list.AddRange(Et200SpIoGenerators.All());
         AllGenerators = list;
         GeneratorsById = list.ToDictionary(g => g.Descriptor.Id, StringComparer.OrdinalIgnoreCase);
     }

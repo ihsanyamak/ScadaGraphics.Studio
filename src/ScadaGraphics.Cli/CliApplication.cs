@@ -165,6 +165,11 @@ public static class CliApplication
                 File.WriteAllText(outPath, oa.PanelXml);
                 string ctlPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_dpConnect.ctl");
                 File.WriteAllText(ctlPath, oa.CtrlScript);
+                if (!string.IsNullOrWhiteSpace(oa.CompanionDpl))
+                {
+                    string dplPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}.dpl");
+                    File.WriteAllText(dplPath, oa.CompanionDpl);
+                }
                 stdout.WriteLine($"Generated WinCC OA native XML panel ({oa.Shapes.Count} editable shapes): {Path.GetFullPath(outPath)}");
                 stdout.WriteLine($"Generated WinCC OA CTRL snippet: {ctlPath}");
             }
@@ -580,6 +585,11 @@ public static class CliApplication
                 File.WriteAllText(outPath, oa.PanelXml);
                 string ctlPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_dpConnect.ctl");
                 File.WriteAllText(ctlPath, oa.CtrlScript);
+                if (!string.IsNullOrWhiteSpace(oa.CompanionDpl))
+                {
+                    string dplPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}.dpl");
+                    File.WriteAllText(dplPath, oa.CompanionDpl);
+                }
                 if (!opts.ContainsKey("json"))
                     stdout.WriteLine($"Exported WinCC OA panel ({oa.Shapes.Count} native shapes): {Path.GetFullPath(outPath)}");
             }

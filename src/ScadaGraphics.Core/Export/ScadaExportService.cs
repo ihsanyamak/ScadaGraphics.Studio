@@ -191,6 +191,12 @@ public static class ScadaExportService
                     string svgPath = Path.Combine(outDir, "pictures", "svg", categoryFolder, $"{sym.Id}.svg");
                     WriteText(svgPath, oa.CleanSvg, outDir, filesWritten);
 
+                    if (!string.IsNullOrWhiteSpace(oa.CompanionDpl))
+                    {
+                        string dplPath = Path.Combine(outDir, "dplist", categoryFolder, $"{sym.Id}.dpl");
+                        WriteText(dplPath, oa.CompanionDpl, outDir, filesWritten);
+                    }
+
                     if (oa.Shapes.Count == 0)
                         warnings.Add($"[{sym.Id}] WinCC OA export emitted 0 vector shapes.");
                     break;

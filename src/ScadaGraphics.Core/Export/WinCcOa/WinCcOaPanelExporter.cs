@@ -25,7 +25,8 @@ public sealed record WinCcOaPanelExportResult(
     string CleanSvg,
     int Width,
     int Height,
-    IReadOnlyList<WinCcOaShapeSummary> Shapes);
+    IReadOnlyList<WinCcOaShapeSummary> Shapes,
+    string CompanionDpl = "");
 
 /// <summary>
 /// Converts any standard <c>.svg</c> or Siemens <c>.svghmi</c> document into a native, editable
@@ -219,7 +220,9 @@ public static partial class WinCcOaPanelExporter
             : panelName.Trim().Replace("]]>", string.Empty, StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
         string scopeLibScript = BuildPanelScopeLibScript(safePanelName, dynamicFillNames, dynamicStrokeNames, activeTheme);
         string initScript = BuildPanelInitializeScript(safePanelName);
+        string clickedScript = BuildPanelClickedScript(safePanelName);
         string ctrlScript = BuildStandaloneCtrlScript(safePanelName, dynamicFillNames, dynamicStrokeNames, activeTheme);
+        string companionDpl = BuildCompanionDpl(safePanelName);
 
         // Build WinCC OA XML Panel (version 14 — compatible across WinCC OA 3.16 / 3.17 / 3.18 / 3.19 / 3.20)
         var layersEl = new XElement("layers");
@@ -254,7 +257,11 @@ public static partial class WinCcOaPanelExporter
                 new XElement("script",
                     new XAttribute("name", "Initialize"),
                     new XAttribute("isEscaped", "1"),
-                    new XCData(initScript))),
+                    new XCData(initScript)),
+                new XElement("script",
+                    new XAttribute("name", "Clicked"),
+                    new XAttribute("isEscaped", "1"),
+                    new XCData(clickedScript))),
             layersEl,
             shapesEl);
 
@@ -268,7 +275,8 @@ public static partial class WinCcOaPanelExporter
             cleanSvg,
             panelWidth,
             panelHeight,
-            ctx.ShapeSummaries);
+            ctx.ShapeSummaries,
+            companionDpl);
     }
 
     private static string TagDynamicElements(string xml)
@@ -849,6 +857,74 @@ public static partial class WinCcOaPanelExporter
         foreach (string s in strokeShapes)
             sb.AppendLine($"  setValue(\"{s}\", \"foreCol\", foreCol);");
         sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("void openEquipmentFaceplate(string faceplatePanel, string dp)");
+        sb.AppendLine("{");
+        sb.AppendLine("  if (faceplatePanel != \"\")");
+        sb.AppendLine("    ChildPanelOnCentral(faceplatePanel, \"Control: \" + dp, makeDynString(\"$dp:\" + dp));");
+        sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("void toggleCommandDpe(string cmdDpe)");
+        sb.AppendLine("{");
+        sb.AppendLine("  if (cmdDpe == \"\") return;");
+        sb.AppendLine("  bool cur = FALSE;");
+        sb.AppendLine("  dpGet(cmdDpe, cur);");
+        sb.AppendLine("  dpSet(cmdDpe, !cur);");
+        sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("void openChannelTrend(string trendDpe)");
+        sb.AppendLine("{");
+        sb.AppendLine("  if (trendDpe != \"\")");
+        sb.AppendLine("    ChildPanelOnCentral(\"vision/trend/trend.pnl\", \"Trend: \" + trendDpe, makeDynString(\"$dpe:\" + trendDpe));");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static string BuildPanelClickedScript(string panelName)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"// ScadaGraphics.Studio — Interactive Clicked Handler: {panelName}");
+        sb.AppendLine("// Optional dollar parameters: $faceplate (panel path), $dp (base DP), $dpCmd (bool command DPE), $dpTrend (trend DPE)");
+        sb.AppendLine("main()");
+        sb.AppendLine("{");
+        sb.AppendLine("  if (isDollarDefined(\"$faceplate\"))");
+        sb.AppendLine("  {");
+        sb.AppendLine("    string fp = getDollarValue(\"$faceplate\");");
+        sb.AppendLine("    string dp = isDollarDefined(\"$dp\") ? getDollarValue(\"$dp\") : (isDollarDefined(\"$dpState\") ? getDollarValue(\"$dpState\") : \"\");");
+        sb.AppendLine("    if (fp != \"\") { openEquipmentFaceplate(fp, dp); return; }");
+        sb.AppendLine("  }");
+        sb.AppendLine("  if (isDollarDefined(\"$dpCmd\"))");
+        sb.AppendLine("  {");
+        sb.AppendLine("    string cmd = getDollarValue(\"$dpCmd\");");
+        sb.AppendLine("    if (cmd != \"\") { toggleCommandDpe(cmd); return; }");
+        sb.AppendLine("  }");
+        sb.AppendLine("  if (isDollarDefined(\"$dpTrend\"))");
+        sb.AppendLine("  {");
+        sb.AppendLine("    string tr = getDollarValue(\"$dpTrend\");");
+        sb.AppendLine("    if (tr != \"\") { openChannelTrend(tr); return; }");
+        sb.AppendLine("  }");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static string BuildCompanionDpl(string panelName)
+    {
+        string dpt = "DPT_" + InvalidOaIdentRegex().Replace(panelName, "_").Trim('_');
+        if (dpt == "DPT_") dpt = "DPT_ScadaSymbol";
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# ascii dump of database");
+        sb.AppendLine($"# Companion WinCC OA V4 DPT template for panel '{panelName}' (import via WCCOAascii -in)");
+        sb.AppendLine("V 4");
+        sb.AppendLine();
+        sb.AppendLine("# Datapoint/DpId");
+        sb.AppendLine("TypeName");
+        sb.AppendLine($"{dpt}.{dpt}\t1#1");
+        sb.AppendLine("\tState\t21#2");
+        sb.AppendLine("\tCmd\t23#3");
+        sb.AppendLine("\tValue\t22#4");
+        sb.AppendLine("\tFault\t23#5");
+        sb.AppendLine();
         return sb.ToString();
     }
 
