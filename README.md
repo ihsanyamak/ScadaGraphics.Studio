@@ -34,12 +34,12 @@ Industrial HMI projects repeatedly hit two bottlenecks:
 
 | Project | Target | Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
-| `src/ScadaGraphics.Core` | `net8.0;net10.0` | **Zero NuGet dependencies** | Vector IR, 42 parametric industrial generators, Theme engine (`ISA-101`, `Classic WinCC`, `Dark Control Room`, custom `theme.json`), `.svghmi` compiler (`svg14`/`svg18`/`svg19`), Portal V20 `svghmi.xsd`-grounded linter & CSS-inlining auto-sanitizer, 1-Click Dynamic Color/State/FillLevel Binder (`SvgDynamicBinder`), RTPU expression evaluator (including HSV `Darker`/`Lighter`/`Illuminate`), pure-C# MS-EMF binary writer, native **WinCC OA XML Panel + CTRL exporter**, Git-friendly symbol vault, and multi-SCADA packager. |
+| `src/ScadaGraphics.Core` | `net8.0;net10.0` | **Zero NuGet dependencies** | Vector IR, 46 parametric industrial generators, Theme engine (`ISA-101`, `Classic WinCC`, `Dark Control Room`, custom `theme.json`), `.svghmi` compiler (`svg14`/`svg18`/`svg19`), Portal V20 `svghmi.xsd`-grounded linter & CSS-inlining auto-sanitizer, 1-Click Dynamic Color/State/FillLevel Binder (`SvgDynamicBinder`), RTPU expression evaluator (including HSV `Darker`/`Lighter`/`Illuminate`), pure-C# MS-EMF binary writer, native **WinCC OA XML Panel + CTRL exporter**, Git-friendly symbol vault, and multi-SCADA packager. |
 | `src/ScadaGraphics.Cad` | `net8.0;net10.0` | `ACadSharp 3.8.67` (MIT) | AutoCAD `.DWG` (R13–2018+) & `.DXF` (ASCII/Binary) reader without AutoCAD installed; extracts `Line`, `LwPolyline` (with bulge arcs), `Polyline2D`/`3D`, `Circle`, `Arc`, `Ellipse`, `Spline`, `Solid`/`Face3D`, `Hatch`, `Text`/`MText`, and recursive `Insert` blocks (with cycle guard) grouped by CAD layer; built-in SCADA Size Optimizer (noisy-layer filter, Y-axis normalization, iterative Ramer-Douglas-Peucker simplification, tiny-feature culling, precision rounding, and layer path chaining/merging with live KB/vertex telemetry). |
 | `src/ScadaGraphics.Rendering.Skia` | `net8.0;net10.0` | `Svg.Skia 5.1.1`, `SkiaSharp 3.119.4` (+ Linux `NoDependencies`) | 1x/2x/4x HiDPI `.png` renderer, Avalonia preview bitmaps, and pure-C# 24-bit Windows DIB `.bmp` encoder with binary alpha-threshold unpremultiplied non-AA chroma-keying (zero fringe/halo) and matte compositing. |
 | `src/ScadaGraphics.Cli` | `net10.0` | Core + Cad + Rendering.Skia | Headless CLI (`list`, `generate`, `lint --fix`, `cad-import`, `bind`, `vault init|list|import`, `build --pack`) for batch generation, CAD optimization, dynamic binding, and CI validation. |
 | `src/ScadaGraphics.Studio` | `net10.0` | `Avalonia 12.1.4`, `CommunityToolkit.Mvvm` | 3-pane desktop workbench: Vault Explorer & `.svg`/`.svghmi`/`.dxf`/`.dwg` drag-and-drop import, AutoCAD Importer & Size Optimizer tab (Block picker, Layer checklist, live RDP slider + KB/vertex reduction readout), 1-Click Dynamic Color/State Binder (`BodyColor`, `StrokeColor`, `State 0..5`, `FillLevel`), Live `.svghmi` RTPU Simulator with `BodyColor` test swatches & 6×4 State×Rotation Matrix, Citect non-AA BMP preview toggle, Parameter/XML editor, and Siemens XSD linter with 1-click Auto-Fix and Deploy (incl. WinCC OA). |
-| `tests/ScadaGraphics.Tests` | `net10.0` | `xUnit 2.9.3` | Automated verification across all 42 generators, programmatic `.dxf`/`.dwg` CAD import & RDP size optimization, 1-click dynamic binding -> Portal V20 XSD 0-error + RTPU evaluation, native WinCC OA XML panel shapes + CTRL scripts, Portal V20 HSV & RTPU semantics, XSD linter/sanitizer rules, binary MS-EMF records, pixel-level Citect chroma-key zero-halo tests, vault round-trip, all 7 SCADA export targets, and CLI flows. |
+| `tests/ScadaGraphics.Tests` | `net10.0` | `xUnit 2.9.3` | Automated verification across all 46 generators, programmatic `.dxf`/`.dwg` CAD import & RDP size optimization, 1-click dynamic binding -> Portal V20 XSD 0-error + RTPU evaluation, native WinCC OA XML panel shapes + CTRL scripts, Portal V20 HSV & RTPU semantics, XSD linter/sanitizer rules, binary MS-EMF records, pixel-level Citect chroma-key zero-halo tests, vault round-trip, all 7 SCADA export targets, and CLI flows. |
 
 ## Built-In Parametric Equipment Catalog (46 Original Symbols)
 
@@ -61,7 +61,7 @@ dotnet run --project src/ScadaGraphics.Studio
 
 ### Headless CLI Examples
 ```bash
-# List all 42 built-in industrial generators
+# List all 46 built-in industrial generators
 dotnet run --project src/ScadaGraphics.Cli -- list
 
 # Generate a WinCC Unified / RT Prof V20 .svghmi widget (ISA-101 theme)
