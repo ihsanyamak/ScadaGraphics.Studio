@@ -52,6 +52,19 @@ public sealed class CitectNativeVectorOptions
     /// <summary>Default fill color applied to closed wireframe contours when <see cref="AutoFillClosedWireframes"/> is true.</summary>
     public HmiColor DefaultWireframeFillColor { get; set; } = HmiColor.FromRgb(152, 162, 173);
 
+    /// <summary>
+    /// Traces the enclosed 2D outer body silhouette of wireframe CAD drawings (bridging T-junctions and
+    /// small 1-2 px drafting gaps) and emits solid filled native Citect <c>Polygon</c>(s) behind the detail lines
+    /// so there are zero hollow gaps when Citect <c>Fill -&gt; Color</c> recolors the group.
+    /// </summary>
+    public bool GenerateSolidBodySilhouette { get; set; } = true;
+
+    /// <summary>
+    /// Converts bright neon AutoCAD wireframe strokes (e.g. #00FF00 / #FF00FF) to dark charcoal contrast outlines
+    /// when a solid body silhouette is generated, keeping internal machine details legible across all Citect state fill colors.
+    /// </summary>
+    public bool HighContrastWireframeLines { get; set; } = true;
+
     /// <summary>Include SVG text labels via <c>DrawText</c>.</summary>
     public bool IncludeText { get; set; } = true;
 
@@ -104,6 +117,7 @@ public static class CitectNativeVectorExporter
         public Dictionary<string, HmiColor> Gradients { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, XElement> ElementsById { get; init; } = new(StringComparer.Ordinal);
         public List<CitectVectorShape> Shapes { get; } = [];
+        public int OriginalFilledShapeCount { get; set; }
         public CitectNativeVectorOptions Options { get; init; } = new();
     }
 
@@ -174,10 +188,49 @@ public static class CitectNativeVectorExporter
         List<CitectVectorShape> openShapes = ctx.Shapes.Where(s => s.Kind is CitectVectorShapeKind.Line or CitectVectorShapeKind.OpenPolyline).ToList();
         List<CitectVectorShape> textShapes = ctx.Shapes.Where(s => s.Kind == CitectVectorShapeKind.Text).ToList();
 
-        int skipped = 0;
-        var finalShapes = new List<CitectVectorShape>(Math.Min(ctx.Shapes.Count, maxShapes));
+        // For wireframe CAD drawings (T-junction lines / hollow main housings), trace solid outer body silhouette polygon(s)
+        // so Citect Fill -> Color fills the ENTIRE equipment body cleanly with zero hollow gaps!
+        List<CitectVectorShape> silhouetteShapes = [];
+        bool needsSilhouette = opts.GenerateSolidBodySilhouette &&
+            openShapes.Count >= 3 &&
+            (ctx.OriginalFilledShapeCount == 0 || openShapes.Count > ctx.OriginalFilledShapeCount * 2);
 
-        if (ctx.Shapes.Count <= maxShapes)
+        if (needsSilhouette)
+        {
+            silhouetteShapes = ExtractOuterBodySilhouettePolygons(
+                ctx.Shapes,
+                opts.OriginX,
+                opts.OriginY,
+                outW,
+                outH,
+                opts.DefaultWireframeFillColor,
+                maxVerts);
+
+            if (silhouetteShapes.Count > 0 && opts.HighContrastWireframeLines)
+            {
+                HmiColor contrastOutline = HmiColor.FromRgb(28, 36, 46);
+                HmiColor subtlePanelFill = HmiColor.FromRgb(166, 175, 186);
+                for (int i = 0; i < closedShapes.Count; i++)
+                {
+                    closedShapes[i] = closedShapes[i] with
+                    {
+                        LineColor = contrastOutline,
+                        FillColor = ctx.OriginalFilledShapeCount == 0 ? subtlePanelFill : closedShapes[i].FillColor
+                    };
+                }
+                for (int i = 0; i < openShapes.Count; i++)
+                {
+                    openShapes[i] = openShapes[i] with { LineColor = contrastOutline, FillColor = contrastOutline };
+                }
+            }
+        }
+
+        int skipped = 0;
+        var finalShapes = new List<CitectVectorShape>(Math.Min(silhouetteShapes.Count + ctx.Shapes.Count, maxShapes));
+        finalShapes.AddRange(silhouetteShapes);
+        int remainingBudget = Math.Max(0, maxShapes - finalShapes.Count);
+
+        if (ctx.Shapes.Count <= remainingBudget)
         {
             finalShapes.AddRange(closedShapes.OrderByDescending(s => s.AreaPx));
             finalShapes.AddRange(openShapes);
@@ -186,9 +239,9 @@ public static class CitectNativeVectorExporter
         else
         {
             // Keep up to 65% budget for largest closed filled shapes (for crisp Fill->Color), remainder for largest open detail lines & text
-            int closedBudget = Math.Min(closedShapes.Count, (int)(maxShapes * 0.65));
-            int textBudget = Math.Min(textShapes.Count, Math.Max(0, Math.Min(20, maxShapes - closedBudget)));
-            int openBudget = Math.Max(0, maxShapes - closedBudget - textBudget);
+            int closedBudget = Math.Min(closedShapes.Count, (int)(remainingBudget * 0.65));
+            int textBudget = Math.Min(textShapes.Count, Math.Max(0, Math.Min(20, remainingBudget - closedBudget)));
+            int openBudget = Math.Max(0, remainingBudget - closedBudget - textBudget);
 
             var keptClosed = closedShapes.OrderByDescending(s => s.AreaPx).Take(closedBudget).ToList();
             var keptOpen = openShapes.OrderByDescending(s => s.AreaPx).Take(openBudget).ToList();
@@ -543,6 +596,7 @@ public static class CitectNativeVectorExporter
         var p3 = matrix.TransformPoint(x, y + h);
 
         bool isAxisAligned = Math.Abs(matrix.B) < 1e-4 && Math.Abs(matrix.C) < 1e-4;
+        if (style.HasFill && style.Fill.HasValue) ctx.OriginalFilledShapeCount++;
         var (isFilled, fillCol, lineCol, lw) = ResolvePaintForClosed(style, matrix, ctx.Options);
 
         if (isAxisAligned)
@@ -586,6 +640,7 @@ public static class CitectNativeVectorExporter
     private static void EmitEllipseCore(double cx, double cy, double rx, double ry, AffineMatrix2D matrix, InheritedStyle style, ExtractionContext ctx)
     {
         bool isAxisAligned = Math.Abs(matrix.B) < 1e-4 && Math.Abs(matrix.C) < 1e-4;
+        if (style.HasFill && style.Fill.HasValue) ctx.OriginalFilledShapeCount++;
         var (isFilled, fillCol, lineCol, lw) = ResolvePaintForClosed(style, matrix, ctx.Options);
 
         if (isAxisAligned)
@@ -723,6 +778,7 @@ public static class CitectNativeVectorExporter
             if (pts.Count < 3 || IsTooSmall(pts, ctx.Options.MinShapeSizePx, out double area))
                 return;
 
+            if (style.HasFill && style.Fill.HasValue) ctx.OriginalFilledShapeCount++;
             var (isFilled, fillCol, lineCol, lw) = ResolvePaintForClosed(style, matrix, ctx.Options);
 
             // Axis-aligned 4-point rectangle shortcut -> native Citect DrawRectangle
@@ -993,5 +1049,384 @@ public static class CitectNativeVectorExporter
         return double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v)
             ? v
             : fallback;
+    }
+
+    /// <summary>
+    /// Traces the exact enclosed 2D outer body silhouette polygon(s) of a wireframe CAD drawing:
+    /// rasterizes all vector edges onto a 1-bit pixel grid (1px dilation bridges 1-2px CAD gaps and T-junctions),
+    /// flood-fills the exterior from the border, erodes 1px to restore exact outer lines (removing 1px exterior whiskers),
+    /// extracts clockwise crack-contour outer boundary loops, and simplifies each loop via closed-loop RDP.
+    /// </summary>
+    private static List<CitectVectorShape> ExtractOuterBodySilhouettePolygons(
+        IReadOnlyList<CitectVectorShape> shapes,
+        int originX,
+        int originY,
+        int outW,
+        int outH,
+        HmiColor bodyFillColor,
+        int maxVerts)
+    {
+        const int pad = 4;
+        int gw = Math.Clamp(outW + pad * 2 + 2, 16, 2048);
+        int gh = Math.Clamp(outH + pad * 2 + 2, 16, 2048);
+        int offX = originX - pad;
+        int offY = originY - pad;
+
+        var wall = new byte[gw * gh];
+
+        void Stamp(int x, int y)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                int ny = y + dy;
+                if ((uint)ny >= (uint)gh) continue;
+                int row = ny * gw;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int nx = x + dx;
+                    if ((uint)nx < (uint)gw)
+                        wall[row + nx] = 1;
+                }
+            }
+        }
+
+        void RasterLine(int x0, int y0, int x1, int y1)
+        {
+            x0 -= offX; y0 -= offY;
+            x1 -= offX; y1 -= offY;
+            int dx = Math.Abs(x1 - x0);
+            int dy = Math.Abs(y1 - y0);
+            int sx = x0 < x1 ? 1 : -1;
+            int sy = y0 < y1 ? 1 : -1;
+            int err = dx - dy;
+            while (true)
+            {
+                Stamp(x0, y0);
+                if (x0 == x1 && y0 == y1) break;
+                int e2 = err * 2;
+                if (e2 > -dy) { err -= dy; x0 += sx; }
+                if (e2 < dx) { err += dx; y0 += sy; }
+            }
+        }
+
+        foreach (CitectVectorShape sh in shapes)
+        {
+            switch (sh.Kind)
+            {
+                case CitectVectorShapeKind.Rectangle when sh.Points.Count >= 2:
+                {
+                    var (x1, y1) = sh.Points[0];
+                    var (x2, y2) = sh.Points[1];
+                    RasterLine(x1, y1, x2, y1);
+                    RasterLine(x2, y1, x2, y2);
+                    RasterLine(x2, y2, x1, y2);
+                    RasterLine(x1, y2, x1, y1);
+                    break;
+                }
+                case CitectVectorShapeKind.Ellipse when sh.Points.Count >= 2:
+                {
+                    var (x1, y1) = sh.Points[0];
+                    var (x2, y2) = sh.Points[1];
+                    double cx = (x1 + x2) * 0.5;
+                    double cy = (y1 + y2) * 0.5;
+                    double rx = Math.Abs(x2 - x1) * 0.5;
+                    double ry = Math.Abs(y2 - y1) * 0.5;
+                    const int segs = 28;
+                    int px = (int)Math.Round(cx + rx);
+                    int py = (int)Math.Round(cy);
+                    for (int s = 1; s <= segs; s++)
+                    {
+                        double a = s * 2.0 * Math.PI / segs;
+                        int nx = (int)Math.Round(cx + rx * Math.Cos(a));
+                        int ny = (int)Math.Round(cy + ry * Math.Sin(a));
+                        RasterLine(px, py, nx, ny);
+                        px = nx; py = ny;
+                    }
+                    break;
+                }
+                case CitectVectorShapeKind.Line when sh.Points.Count >= 2:
+                    RasterLine(sh.Points[0].X, sh.Points[0].Y, sh.Points[1].X, sh.Points[1].Y);
+                    break;
+                case CitectVectorShapeKind.OpenPolyline when sh.Points.Count >= 2:
+                    for (int i = 1; i < sh.Points.Count; i++)
+                        RasterLine(sh.Points[i - 1].X, sh.Points[i - 1].Y, sh.Points[i].X, sh.Points[i].Y);
+                    break;
+                case CitectVectorShapeKind.ClosedPolygon when sh.Points.Count >= 3:
+                    for (int i = 0; i < sh.Points.Count; i++)
+                    {
+                        var a = sh.Points[i];
+                        var b = sh.Points[(i + 1) % sh.Points.Count];
+                        RasterLine(a.X, a.Y, b.X, b.Y);
+                    }
+                    break;
+            }
+        }
+
+        // Exterior BFS flood-fill from border (0, 0)
+        var outside = new byte[gw * gh];
+        var queue = new int[gw * gh];
+        int qHead = 0, qTail = 0;
+        if (wall[0] == 0)
+        {
+            outside[0] = 1;
+            queue[qTail++] = 0;
+        }
+        while (qHead < qTail)
+        {
+            int idx = queue[qHead++];
+            int x = idx % gw;
+            int y = idx / gw;
+            if (x > 0 && outside[idx - 1] == 0 && wall[idx - 1] == 0) { outside[idx - 1] = 1; queue[qTail++] = idx - 1; }
+            if (x + 1 < gw && outside[idx + 1] == 0 && wall[idx + 1] == 0) { outside[idx + 1] = 1; queue[qTail++] = idx + 1; }
+            if (y > 0 && outside[idx - gw] == 0 && wall[idx - gw] == 0) { outside[idx - gw] = 1; queue[qTail++] = idx - gw; }
+            if (y + 1 < gh && outside[idx + gw] == 0 && wall[idx + gw] == 0) { outside[idx + gw] = 1; queue[qTail++] = idx + gw; }
+        }
+
+        // Solid mask = everything NOT reachable from exterior, eroded by 1px to cancel initial 1px dilation
+        var eroded = new byte[gw * gh];
+        for (int y = 1; y < gh - 1; y++)
+        {
+            int row = y * gw;
+            for (int x = 1; x < gw - 1; x++)
+            {
+                int idx = row + x;
+                if (outside[idx] == 0 &&
+                    outside[idx - 1] == 0 &&
+                    outside[idx + 1] == 0 &&
+                    outside[idx - gw] == 0 &&
+                    outside[idx + gw] == 0)
+                {
+                    eroded[idx] = 1;
+                }
+            }
+        }
+
+        // Build directed crack-contour boundary edges around eroded solid pixels (clockwise around solid in Y-down)
+        // Vertex key = (vy << 16) | vx; each outgoing entry encodes (nextVertexKey, dir: 0=R,1=D,2=L,3=U)
+        var outgoing = new Dictionary<int, List<(int To, int Dir)>>();
+        void AddEdge(int x0, int y0, int x1, int y1, int dir)
+        {
+            int fromKey = (y0 << 16) | x0;
+            int toKey = (y1 << 16) | x1;
+            if (!outgoing.TryGetValue(fromKey, out var list))
+            {
+                list = new List<(int, int)>(2);
+                outgoing[fromKey] = list;
+            }
+            list.Add((toKey, dir));
+        }
+
+        for (int y = 1; y < gh - 1; y++)
+        {
+            int row = y * gw;
+            for (int x = 1; x < gw - 1; x++)
+            {
+                if (eroded[row + x] == 0) continue;
+                if (eroded[row - gw + x] == 0) AddEdge(x, y, x + 1, y, 0);         // Top -> Right
+                if (eroded[row + x + 1] == 0) AddEdge(x + 1, y, x + 1, y + 1, 1);  // Right -> Down
+                if (eroded[row + gw + x] == 0) AddEdge(x + 1, y + 1, x, y + 1, 2); // Bottom -> Left
+                if (eroded[row + x - 1] == 0) AddEdge(x, y + 1, x, y, 3);          // Left -> Up
+            }
+        }
+
+        var result = new List<CitectVectorShape>();
+        HmiColor bodyOutline = HmiColor.FromRgb(28, 36, 46);
+
+        // Trace all closed boundary loops
+        var keys = outgoing.Keys.ToList();
+        foreach (int startKey in keys)
+        {
+            while (outgoing.TryGetValue(startKey, out var startEdges) && startEdges.Count > 0)
+            {
+                var first = startEdges[^1];
+                startEdges.RemoveAt(startEdges.Count - 1);
+
+                var loop = new List<(int X, int Y)>();
+                int cur = first.To;
+                int prevDir = first.Dir;
+                loop.Add((startKey & 0xFFFF, startKey >> 16));
+
+                int guard = 0;
+                while (cur != startKey && guard++ < gw * gh)
+                {
+                    int cx = cur & 0xFFFF;
+                    int cy = cur >> 16;
+                    if (!outgoing.TryGetValue(cur, out var nextEdges) || nextEdges.Count == 0)
+                        break;
+
+                    // At saddle vertices (2 outgoing edges), prefer right-most turn ((prevDir + 1) % 4) so loops never cross
+                    int pickIdx = 0;
+                    if (nextEdges.Count > 1)
+                    {
+                        int preferredDir = (prevDir + 1) & 3;
+                        for (int i = 0; i < nextEdges.Count; i++)
+                        {
+                            if (nextEdges[i].Dir == preferredDir) { pickIdx = i; break; }
+                        }
+                    }
+
+                    var chosen = nextEdges[pickIdx];
+                    nextEdges.RemoveAt(pickIdx);
+                    if (chosen.Dir != prevDir)
+                        loop.Add((cx, cy));
+
+                    cur = chosen.To;
+                    prevDir = chosen.Dir;
+                }
+
+                if (cur != startKey || loop.Count < 3)
+                    continue;
+
+                // Signed area in Y-down space: CW outer silhouettes have positive area, CCW holes have negative area
+                double area2 = 0;
+                for (int i = 0; i < loop.Count; i++)
+                {
+                    var a = loop[i];
+                    var b = loop[(i + 1) % loop.Count];
+                    area2 += (double)a.X * b.Y - (double)b.X * a.Y;
+                }
+                double area = area2 * 0.5;
+                if (area < 64.0)
+                    continue;
+
+                // Simplify cleanly via closed-loop RDP, escalating epsilon gently if needed to stay under Citect's vertex cap
+                List<(int X, int Y)> simplified = SimplifyClosedPolygonRdp(loop, 1.35);
+                double eps = 1.8;
+                while (simplified.Count > maxVerts && eps <= 10.0)
+                {
+                    simplified = SimplifyClosedPolygonRdp(loop, eps);
+                    eps *= 1.35;
+                }
+                if (simplified.Count > maxVerts)
+                    simplified = DecimatePoints(simplified, maxVerts);
+                if (simplified.Count < 3)
+                    continue;
+
+                var pagePts = new List<(int X, int Y)>(simplified.Count);
+                foreach (var (gx, gy) in simplified)
+                    pagePts.Add((ClampShort(offX + gx), ClampShort(offY + gy)));
+
+                result.Add(new CitectVectorShape(
+                    CitectVectorShapeKind.ClosedPolygon,
+                    pagePts,
+                    IsFilled: true,
+                    FillColor: bodyFillColor,
+                    LineColor: bodyOutline,
+                    LineWidth: 1,
+                    AreaPx: area));
+            }
+        }
+
+        // Largest outer silhouette first
+        return result.OrderByDescending(s => s.AreaPx).Take(8).ToList();
+    }
+
+    private static List<(int X, int Y)> SimplifyClosedPolygonRdp(IReadOnlyList<(int X, int Y)> loop, double epsilon)
+    {
+        if (loop.Count <= 4)
+            return [.. loop];
+
+        // Pick two farthest vertices as stable anchor endpoints for closed-loop RDP
+        int a = 0, b = loop.Count / 2;
+        double maxDistSq = -1;
+        for (int i = 0; i < loop.Count; i++)
+        {
+            double dx = loop[i].X - loop[0].X;
+            double dy = loop[i].Y - loop[0].Y;
+            double d = dx * dx + dy * dy;
+            if (d > maxDistSq) { maxDistSq = d; a = i; }
+        }
+        maxDistSq = -1;
+        for (int i = 0; i < loop.Count; i++)
+        {
+            double dx = loop[i].X - loop[a].X;
+            double dy = loop[i].Y - loop[a].Y;
+            double d = dx * dx + dy * dy;
+            if (d > maxDistSq) { maxDistSq = d; b = i; }
+        }
+        if (a == b) return [.. loop];
+
+        var half1 = new List<(int X, int Y)>();
+        for (int i = a; ; i = (i + 1) % loop.Count)
+        {
+            half1.Add(loop[i]);
+            if (i == b) break;
+        }
+        var half2 = new List<(int X, int Y)>();
+        for (int i = b; ; i = (i + 1) % loop.Count)
+        {
+            half2.Add(loop[i]);
+            if (i == a) break;
+        }
+
+        var s1 = SimplifyOpenRdp(half1, epsilon);
+        var s2 = SimplifyOpenRdp(half2, epsilon);
+
+        var combined = new List<(int X, int Y)>(s1.Count + s2.Count);
+        combined.AddRange(s1);
+        for (int i = 1; i < s2.Count - 1; i++)
+            combined.Add(s2[i]);
+        return combined;
+    }
+
+    private static List<(int X, int Y)> SimplifyOpenRdp(IReadOnlyList<(int X, int Y)> pts, double epsilon)
+    {
+        int n = pts.Count;
+        if (n <= 2) return [.. pts];
+
+        var keep = new bool[n];
+        keep[0] = true;
+        keep[n - 1] = true;
+        double epsSq = epsilon * epsilon;
+
+        var stack = new Stack<(int Start, int End)>();
+        stack.Push((0, n - 1));
+
+        while (stack.Count > 0)
+        {
+            var (start, end) = stack.Pop();
+            if (end <= start + 1) continue;
+
+            double ax = pts[start].X, ay = pts[start].Y;
+            double bx = pts[end].X, by = pts[end].Y;
+            double dx = bx - ax, dy = by - ay;
+            double lenSq = dx * dx + dy * dy;
+
+            double bestDistSq = -1;
+            int bestIdx = -1;
+            for (int i = start + 1; i < end; i++)
+            {
+                double px = pts[i].X, py = pts[i].Y;
+                double distSq;
+                if (lenSq < 1e-9)
+                {
+                    distSq = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+                }
+                else
+                {
+                    double t = Math.Clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0.0, 1.0);
+                    double projX = ax + t * dx;
+                    double projY = ay + t * dy;
+                    distSq = (px - projX) * (px - projX) + (py - projY) * (py - projY);
+                }
+                if (distSq > bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestIdx = i;
+                }
+            }
+
+            if (bestIdx > 0 && bestDistSq > epsSq)
+            {
+                keep[bestIdx] = true;
+                stack.Push((start, bestIdx));
+                stack.Push((bestIdx, end));
+            }
+        }
+
+        var res = new List<(int X, int Y)>();
+        for (int i = 0; i < n; i++)
+            if (keep[i]) res.Add(pts[i]);
+        return res;
     }
 }

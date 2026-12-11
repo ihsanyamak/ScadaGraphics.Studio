@@ -101,6 +101,42 @@ public sealed class CitectNativeVectorTests : IDisposable
     }
 
     [Fact]
+    public void CitectNativeVectorExporter_TracesSolidOuterBodySilhouette_AcrossTJunctionWireframes()
+    {
+        // Build an L-shaped machine housing made exclusively of open LINE segments with internal T-junctions
+        // (cannot be closed by simple degree-2 endpoint chaining, just like real factory CAD drawings!)
+        var doc = new CadDocument(ACadVersion.AC1027);
+        var layer = new Layer("MACHINE") { Color = Color.Green };
+        doc.Layers.Add(layer);
+
+        // Outer L-shape boundary made of separate open lines + interior T-junction divider walls
+        doc.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(200, 0, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(200, 0, 0), new XYZ(200, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(200, 80, 0), new XYZ(120, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(120, 80, 0), new XYZ(120, 160, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(120, 160, 0), new XYZ(0, 160, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(0, 160, 0), new XYZ(0, 0, 0)) { Layer = layer });
+        // Internal T-junction divider beams breaking degree-2 chaining
+        doc.Entities.Add(new Line(new XYZ(0, 80, 0), new XYZ(120, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(60, 0, 0), new XYZ(60, 160, 0)) { Layer = layer });
+
+        CadImportResult cad = CadImporter.Import(CadImporter.FromDocument(doc), new CadImportOptions { MergePathsByStyle = false });
+        CitectNativeVectorResult vec = CitectNativeVectorExporter.Export(cad.SvgXml, "t_junction_machine", new CitectNativeVectorOptions
+        {
+            TargetSizePx = 240,
+            GenerateSolidBodySilhouette = true,
+            GroupShapes = true
+        });
+
+        // Must trace a solid filled ClosedPolygon covering the full L-shaped machine silhouette!
+        CitectVectorShape? silhouette = vec.Shapes.FirstOrDefault(s => s.Kind == CitectVectorShapeKind.ClosedPolygon && s.IsFilled);
+        Assert.NotNull(silhouette);
+        Assert.True(silhouette!.AreaPx > 10000, $"Expected large solid L-body silhouette area > 10000 px^2, got {silhouette.AreaPx}");
+        Assert.InRange(silhouette.Points.Count, 5, 24);
+        Assert.Contains("AddPoly Array(", vec.VbScript);
+    }
+
+    [Fact]
     public void ExportServiceAndCli_CitectTarget_ProducesNativeVectorScriptsAndValidImportHelper()
     {
         // 1. ExportService CitectClassic pack includes CitectNativeVectors/*.vbs & *.cmd + valid ctdraw32.tlb import helper
