@@ -43,6 +43,7 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
+          <Button Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawSelectedInCitectCommand}" ToolTip.Tip="Draw native editable Citect vector shapes (Fill -> Color enabled) directly into the open Citect Graphics Builder page or symbol" />
           <Button Classes="toolbar" Content="Export Symbol" Click="OnExportSymbolClick" />
           <Button Classes="accent" Content="Deploy Pack" Click="OnExportPackClick" />
         </StackPanel>
@@ -379,20 +380,21 @@
                 </Grid>
               </Grid>
 
-              <!-- 1-Click Import Selection to Vault Footer -->
+              <!-- 1-Click Import Selection to Vault / Draw Native Vector in Citect Footer -->
               <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,6,0,0">
-                <Grid ColumnDefinitions="Auto,175,Auto,*,Auto" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="Auto,155,Auto,*,Auto,Auto" VerticalAlignment="Center">
                   <TextBlock Grid.Column="0" Text="Symbol Name:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
-                  <TextBox Grid.Column="1" Text="{Binding CadImportSymbolName}" PlaceholderText="e.g. Plansifter_01" FontSize="11.5" Margin="0,0,10,0" />
+                  <TextBox Grid.Column="1" Text="{Binding CadImportSymbolName}" PlaceholderText="e.g. Plansifter_01" FontSize="11.5" Margin="0,0,8,0" />
                   <TextBlock Grid.Column="2" Text="Auto-Bind:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
-                  <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding CadAutoBindOptions}" SelectedItem="{Binding SelectedCadAutoBind}" Margin="0,0,10,0">
+                  <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding CadAutoBindOptions}" SelectedItem="{Binding SelectedCadAutoBind}" Margin="0,0,8,0">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="vm:CadAutoBindOption">
                         <TextBlock Text="{Binding Label}" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="4" Classes="accent" Content="Import Selection to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
+                  <Button Grid.Column="4" Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawCadSelectionInCitectCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Draw this CAD crop/block as native Citect vector polygons (Fill -> Color enabled) directly into Citect Graphics Builder" />
+                  <Button Grid.Column="5" Classes="accent" Content="Import to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
                 </Grid>
               </Border>
             </Grid>

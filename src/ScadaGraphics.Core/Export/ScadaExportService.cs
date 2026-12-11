@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using ScadaGraphics.Core.Export.Citect;
 using ScadaGraphics.Core.Export.Emf;
 using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Rtpu;
@@ -204,6 +205,16 @@ public static class ScadaExportService
 
                 case ScadaTarget.CitectClassic:
                 {
+                    CitectNativeVectorResult nativeVec = CitectNativeVectorExporter.Export(
+                        svghmiXml,
+                        sym.Id,
+                        new CitectNativeVectorOptions { TargetSizePx = Math.Max(size, 240) });
+                    string vecDir = Path.Combine(outDir, "CitectNativeVectors", categoryFolder);
+                    WriteText(Path.Combine(vecDir, $"{sym.Id}_draw_citect.vbs"), nativeVec.VbScript, outDir, filesWritten);
+                    WriteText(Path.Combine(vecDir, $"{sym.Id}_draw_citect.cmd"), nativeVec.LauncherCmd, outDir, filesWritten);
+                    if (nativeVec.Shapes.Count == 0)
+                        warnings.Add($"[{sym.Id}] Citect native vector export emitted 0 vector shapes.");
+
                     ExportStateRotationMatrix(
                         sym, svghmiXml, states, rotations,
                         Path.Combine(outDir, "CitectSymbols", categoryFolder, sym.Id),
@@ -374,8 +385,10 @@ public static class ScadaExportService
         string outDir, ProjectExportPack pack, List<GraphicListEntry> entries, List<string> filesWritten)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("' ScadaGraphics.Studio — Classic Citect SCADA (7.10 / 7.50 / 2016) Graphics Builder Import Helper");
-        sb.AppendLine("' Run via cscript.exe on a workstation with Citect Graphics Builder (IGraphicsBuilder2 COM) installed.");
+        sb.AppendLine("' ScadaGraphics.Studio — Classic Citect SCADA (7.10 / 7.50 / 2016) Graphics Builder Bitmap Symbol Import Helper");
+        sb.AppendLine("' NOTE: For NATIVE EDITABLE Citect vector objects with Fill -> Color (On/off, Multi-state, Threshold) enabled,");
+        sb.AppendLine("'       run CitectNativeVectors\\<Category>\\<symbol>_draw_citect.cmd instead!");
+        sb.AppendLine("' Run via 32-bit C:\\Windows\\SysWOW64\\cscript.exe (Run as Administrator if Citect is elevated).");
         sb.AppendLine($"' Mode: {pack.CitectBmpMode} | ChromaKey: {pack.ChromaKeyHex} | Matte: {pack.MatteBackgroundHex}");
         sb.AppendLine("Option Explicit");
         sb.AppendLine("Dim gb, fso, baseDir, targetProject, targetLib");
@@ -383,20 +396,26 @@ public static class ScadaExportService
         sb.AppendLine("baseDir = fso.GetParentFolderName(WScript.ScriptFullName)");
         sb.AppendLine("targetProject = \"MyProject\" ' Update to your Citect project name");
         sb.AppendLine("targetLib = \"scada_studio\"   ' Target Citect symbol library name");
-        sb.AppendLine("Set gb = CreateObject(\"GraphicsBuilder.Application\")");
+        sb.AppendLine("On Error Resume Next");
+        sb.AppendLine("Set gb = GetObject(, \"GraphicsBuilder.Application\")");
+        sb.AppendLine("If Err.Number <> 0 Or gb Is Nothing Then");
+        sb.AppendLine("    Err.Clear");
+        sb.AppendLine("    Set gb = CreateObject(\"GraphicsBuilder.Application\")");
+        sb.AppendLine("End If");
+        sb.AppendLine("On Error GoTo 0");
         sb.AppendLine("gb.Visible = True");
         sb.AppendLine();
         foreach (GraphicListEntry e in entries)
         {
             string symName = $"{e.SymbolId}_s{e.StateValue}_r{e.RotationDeg}".Replace('-', '_');
             string winRel = e.RelativeFilePath.Replace('/', '\\');
-            sb.AppendLine($"' Import {symName} ({e.StateName}, {e.RotationDeg} deg)");
-            sb.AppendLine($"gb.SymbolNew targetProject, targetLib, \"{symName}\"");
-            sb.AppendLine($"gb.Import baseDir & \"\\{winRel}\"");
-            sb.AppendLine("gb.PageSave");
+            sb.AppendLine($"' Import {symName} ({e.StateName}, {e.RotationDeg} deg) as Citect Symbol (PageType=2)");
+            sb.AppendLine("gb.PageNewEx 2");
+            sb.AppendLine($"gb.PageImport baseDir & \"\\{winRel}\"");
+            sb.AppendLine($"gb.PageSaveAsEx targetProject, targetLib, \"{symName}\"");
             sb.AppendLine("gb.PageClose");
         }
-        sb.AppendLine("WScript.Echo \"Imported \" & " + entries.Count + " & \" symbols into Citect library.\"");
+        sb.AppendLine("WScript.Echo \"Imported \" & " + entries.Count + " & \" bitmap symbols into Citect library.\"");
         WriteText(Path.Combine(outDir, "import-citect.vbs"), sb.ToString(), outDir, filesWritten);
     }
 

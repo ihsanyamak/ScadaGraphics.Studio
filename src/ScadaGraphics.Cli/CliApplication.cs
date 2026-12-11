@@ -3,6 +3,7 @@ using System.Text.Json;
 using ScadaGraphics.Cad;
 using ScadaGraphics.Core.Catalog;
 using ScadaGraphics.Core.Export;
+using ScadaGraphics.Core.Export.Citect;
 using ScadaGraphics.Core.Export.Emf;
 using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Ir;
@@ -176,6 +177,29 @@ public static class CliApplication
             return 0;
         }
 
+        if (format is "citect-vbs" or "citect-vector" or "vbs")
+        {
+            CitectNativeVectorResult cv = CitectNativeVectorExporter.Export(
+                svghmiXml,
+                doc.DisplayName,
+                new CitectNativeVectorOptions { TargetSizePx = Math.Max(size, 240) },
+                overrides);
+            if (string.IsNullOrWhiteSpace(outPath))
+            {
+                stdout.WriteLine(cv.VbScript);
+            }
+            else
+            {
+                EnsureParentDir(outPath);
+                File.WriteAllText(outPath, cv.VbScript);
+                string cmdPath = Path.ChangeExtension(Path.GetFullPath(outPath), ".cmd");
+                File.WriteAllText(cmdPath, cv.LauncherCmd);
+                stdout.WriteLine($"Generated Classic Citect native vector script ({cv.Shapes.Count} shapes, {cv.FilledShapeCount} filled for Fill->Color): {Path.GetFullPath(outPath)}");
+                stdout.WriteLine($"Generated 32-bit Citect launcher: {cmdPath}");
+            }
+            return 0;
+        }
+
         if (string.IsNullOrWhiteSpace(outPath))
         {
             stderr.WriteLine($"Binary format '{format}' requires --out <file>.");
@@ -221,7 +245,7 @@ public static class CliApplication
                 return 0;
             }
             default:
-                stderr.WriteLine($"Unsupported format '{format}'. Expected: svghmi, svg, emf, png, bmp-chroma, bmp-matte, wincc-oa.");
+                stderr.WriteLine($"Unsupported format '{format}'. Expected: svghmi, svg, emf, png, bmp-chroma, bmp-matte, wincc-oa, citect-vbs.");
                 return 2;
         }
     }
@@ -593,6 +617,18 @@ public static class CliApplication
                 if (!opts.ContainsKey("json"))
                     stdout.WriteLine($"Exported WinCC OA panel ({oa.Shapes.Count} native shapes): {Path.GetFullPath(outPath)}");
             }
+            else if (outExt == ".vbs")
+            {
+                CitectNativeVectorResult cv = CitectNativeVectorExporter.Export(
+                    outputXml,
+                    widgetName,
+                    new CitectNativeVectorOptions { TargetSizePx = TryGetInt(opts, "size", 260) });
+                File.WriteAllText(outPath, cv.VbScript);
+                string cmdPath = Path.ChangeExtension(Path.GetFullPath(outPath), ".cmd");
+                File.WriteAllText(cmdPath, cv.LauncherCmd);
+                if (!opts.ContainsKey("json"))
+                    stdout.WriteLine($"Exported Classic Citect native vector script ({cv.Shapes.Count} shapes, {cv.FilledShapeCount} filled for Fill->Color): {Path.GetFullPath(outPath)}");
+            }
             else
             {
                 File.WriteAllText(outPath, outputXml);
@@ -776,6 +812,7 @@ public static class CliApplication
             ".png" => "png",
             ".bmp" => "bmp-chroma",
             ".xml" => "wincc-oa",
+            ".vbs" => "citect-vbs",
             _ => null
         };
     }
@@ -856,12 +893,12 @@ public static class CliApplication
         stdout.WriteLine("  generate <symbol-type> [--theme isa101|classic-wincc|dark-control-room|<theme.json>]");
         stdout.WriteLine("           [--state 0..5] [--fill 0..100] [--position 0..100] [--rotation 0|90|180|270]");
         stdout.WriteLine("           [--label <tag>] [--dtd svg14|svg18|svg19] [--size 128] [--scale 1..4]");
-        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa] --out <file>");
+        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa|citect-vbs] --out <file>");
         stdout.WriteLine("  lint <file.svg|.svghmi> [--widget] [--fix] [--out <fixed-file>] [--json]");
         stdout.WriteLine("  cad-import <file.dwg|.dxf> [--inspect] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>]");
         stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge]");
         stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--badges]");
-        stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml>");
+        stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml|.vbs>");
         stdout.WriteLine("  bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] --mode body-color|stroke-color|state-fill|state-stroke|fill-level");
         stdout.WriteLine("       [--target all|layer:<id>|fill:<#hex>|stroke:<#hex>|id:<id>] [--param <name>] [--color <#hex>]");
         stdout.WriteLine("       [--badges] [--theme <id>] --out <file.svghmi>");

@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ScadaGraphics.Cad;
 using ScadaGraphics.Core.Export;
+using ScadaGraphics.Core.Export.Citect;
 using ScadaGraphics.Core.Ir;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
@@ -133,7 +134,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new(ScadaTarget.WinCcRtProfLegacy, "WinCC RT Prof V15-18 / Comfort", "MyGraphics/* (.svg/.emf/.png + Graphic List CSV/JSON/MD)"),
         new(ScadaTarget.WinCcClassic, "WinCC Classic (V7.5 SP2 / V8.0)", "GraCS/SVGLibrary/*.svghmi + GraCS/Symbols/*.emf/.png"),
         new(ScadaTarget.WinCcOa, "WinCC OA (Native XML Panels + CTRL)", "panels/objects/*.xml + scripts/libs/*_dpConnect.ctl + pictures/svg/*.svg"),
-        new(ScadaTarget.CitectClassic, "Classic Citect SCADA (7.10-2016)", "Non-AA Chroma-Key/Matte .bmp + Pure Vector .emf + VBS"),
+        new(ScadaTarget.CitectClassic, "Classic Citect SCADA (7.10-2016) — Native Vector + BMP", "CitectNativeVectors/*.vbs + CitectSymbols/*.bmp/.emf"),
         new(ScadaTarget.IgnitionWeb, "Ignition Perspective / Web SCADA", "Clean semantic-ID .svg")
     ];
 
@@ -801,6 +802,209 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             BinderStatusText = $"Bind error: {ex.Message}";
             StatusMessage = $"Dynamic binding failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DrawSelectedInCitectAsync()
+    {
+        if (SelectedCenterTabIndex == 2 && _lastCadResult is not null && _lastCadResult.Stats.OutputElementCount > 0)
+        {
+            string name = SanitizeCadSymbolName(CadImportSymbolName);
+            if (string.IsNullOrWhiteSpace(name))
+                name = _loadedCad is not null ? Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName) : "cad_equipment";
+            await ExecuteCitectNativeDrawAsync(_lastCadResult.SvgXml, name);
+            return;
+        }
+
+        if (SelectedSymbol is null || string.IsNullOrWhiteSpace(SvgHmiXml))
+        {
+            StatusMessage = "Select a symbol or crop a CAD drawing first.";
+            return;
+        }
+
+        await ExecuteCitectNativeDrawAsync(SvgHmiXml, SelectedSymbol.Id);
+    }
+
+    [RelayCommand]
+    private async Task DrawCadSelectionInCitectAsync()
+    {
+        if (_loadedCad is null || _lastCadResult is null || _lastCadResult.Stats.OutputElementCount == 0)
+        {
+            StatusMessage = "Load a CAD file and select a block or box crop with geometry first.";
+            return;
+        }
+
+        string name = SanitizeCadSymbolName(CadImportSymbolName);
+        if (string.IsNullOrWhiteSpace(name))
+            name = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+
+        await ExecuteCitectNativeDrawAsync(_lastCadResult.SvgXml, name);
+    }
+
+    private async Task ExecuteCitectNativeDrawAsync(string svgOrSvgHmiXml, string symbolName)
+    {
+        try
+        {
+            string safeName = SanitizeCadSymbolName(symbolName);
+            if (string.IsNullOrWhiteSpace(safeName)) safeName = "scada_symbol";
+
+            CitectNativeVectorResult vec = CitectNativeVectorExporter.Export(
+                svgOrSvgHmiXml,
+                safeName,
+                new CitectNativeVectorOptions
+                {
+                    TargetSizePx = 260,
+                    OriginX = 120,
+                    OriginY = 120,
+                    GroupShapes = true,
+                    AutoFillClosedWireframes = true
+                });
+
+            if (vec.Shapes.Count == 0)
+            {
+                StatusMessage = "Citect Native Vector: 0 drawable vector shapes found in selection.";
+                return;
+            }
+
+            string bridgeDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ScadaGraphics.Studio",
+                "CitectBridge");
+            Directory.CreateDirectory(bridgeDir);
+
+            string vbsPath = Path.Combine(bridgeDir, $"{safeName}_draw_citect.vbs");
+            string cmdPath = Path.Combine(bridgeDir, $"{safeName}_draw_citect.cmd");
+            string logPath = Path.Combine(bridgeDir, $"{safeName}_draw_citect.log");
+            await File.WriteAllTextAsync(vbsPath, vec.VbScript);
+            await File.WriteAllTextAsync(cmdPath, vec.LauncherCmd);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                StatusMessage = $"Generated Citect native vector script ({vec.Shapes.Count} shapes, {vec.FilledShapeCount} filled) -> {vbsPath}";
+                return;
+            }
+
+            string sysRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string cscript32 = Path.Combine(sysRoot, "SysWOW64", "cscript.exe");
+            if (!File.Exists(cscript32))
+                cscript32 = "cscript.exe";
+
+            // Detect whether Citect Graphics Builder is running elevated (typical for Citect 7.10 on Windows 10/11)
+            bool citectNeedsElevation = DetectElevatedCitectProcess();
+
+            StatusMessage = citectNeedsElevation
+                ? $"Drawing {vec.Shapes.Count} native Citect vector shapes ({vec.FilledShapeCount} filled) — approve UAC to connect to elevated Citect..."
+                : $"Drawing {vec.Shapes.Count} native Citect vector shapes ({vec.FilledShapeCount} filled) into active Citect page...";
+
+            var (exitCode, output) = await Task.Run(() => RunCitectBridgeScript(cscript32, vbsPath, logPath, elevateImmediately: citectNeedsElevation));
+
+            if (exitCode == 0)
+            {
+                string line = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault()
+                    ?? $"Drew {vec.Shapes.Count} native Citect vector shapes ({vec.FilledShapeCount} filled).";
+                StatusMessage = $"{line} (Fill -> Color enabled!)";
+            }
+            else if (exitCode == 2)
+            {
+                StatusMessage = "Open a Page or Symbol (File -> New -> Symbol) in Citect Graphics Builder first, close any Properties dialog, then click 'Draw in Citect' again.";
+            }
+            else
+            {
+                string detail = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? $"exit {exitCode}";
+                StatusMessage = $"Citect draw failed ({detail}). Script saved for manual Run-as-Admin: {cmdPath}";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Citect vector draw error: {ex.Message}";
+        }
+    }
+
+    private static bool DetectElevatedCitectProcess()
+    {
+        try
+        {
+            Process[] procs = Process.GetProcessesByName("CtDraw32");
+            if (procs.Length == 0)
+                procs = Process.GetProcessesByName("CtExplor");
+            if (procs.Length == 0)
+                return false;
+
+            foreach (Process p in procs)
+            {
+                try
+                {
+                    _ = p.Handle; // Throws Win32Exception (Access Denied) if Citect is elevated and Studio is standard user
+                }
+                catch
+                {
+                    return true;
+                }
+                finally
+                {
+                    p.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            // Ignore process inspection errors
+        }
+        return false;
+    }
+
+    private static (int ExitCode, string Output) RunCitectBridgeScript(string cscript32, string vbsPath, string logPath, bool elevateImmediately)
+    {
+        if (!elevateImmediately)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = cscript32,
+                Arguments = $"//Nologo \"{vbsPath}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using Process? p = Process.Start(psi);
+            if (p is not null)
+            {
+                string stdout = p.StandardOutput.ReadToEnd();
+                string stderr = p.StandardError.ReadToEnd();
+                p.WaitForExit(15000);
+                if (p.HasExited && p.ExitCode != 1)
+                    return (p.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
+            }
+        }
+
+        // Elevated fallback via 32-bit cscript wrapped in a UTF-8 helper .cmd so Turkish/Unicode paths & stdout capture work cleanly
+        try
+        {
+            if (File.Exists(logPath)) File.Delete(logPath);
+            string helperCmd = Path.Combine(Path.GetDirectoryName(vbsPath)!, "_citect_elevated_run.cmd");
+            string vbsFile = Path.GetFileName(vbsPath);
+            string logFile = Path.GetFileName(logPath);
+            File.WriteAllText(helperCmd,
+                $"@echo off\r\nchcp 65001 >nul\r\n\"{cscript32}\" //Nologo \"%~dp0{vbsFile}\" > \"%~dp0{logFile}\" 2>&1\r\nexit /b %ERRORLEVEL%\r\n",
+                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            var elevPsi = new ProcessStartInfo
+            {
+                FileName = helperCmd,
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using Process? ep = Process.Start(elevPsi);
+            if (ep is null) return (1, "Could not start elevated bridge.");
+            ep.WaitForExit(30000);
+            string log = File.Exists(logPath) ? File.ReadAllText(logPath) : string.Empty;
+            return (ep.HasExited ? ep.ExitCode : 1, log);
+        }
+        catch (Exception ex)
+        {
+            return (1, ex.Message);
         }
     }
 
