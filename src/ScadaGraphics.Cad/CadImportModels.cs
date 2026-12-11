@@ -265,7 +265,7 @@ public sealed class CadImportOptions
     public bool HighContrastLinesOnSolidBody { get; set; } = true;
 
     /// <summary>Default fill color applied to the generated outer body silhouette polygon.</summary>
-    public string SolidBodyFillHex { get; set; } = "#98A2AD";
+    public string SolidBodyFillHex { get; set; } = "#A5A5A5";
 
     /// <summary>
     /// Curve sampling density (segments per spline / arc / hatch edge) prior to RDP simplification.

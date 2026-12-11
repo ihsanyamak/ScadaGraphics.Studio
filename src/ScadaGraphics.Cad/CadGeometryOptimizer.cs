@@ -471,7 +471,7 @@ public static partial class CadGeometryOptimizer
             List<List<(double X, double Y)>> silhouetteLoops = ExtractSolidBodySilhouetteLoops(layerBuckets.Values, vbW, vbH, decimals);
             if (silhouetteLoops.Count > 0)
             {
-                string bodyFill = string.IsNullOrWhiteSpace(options.SolidBodyFillHex) ? "#98A2AD" : options.SolidBodyFillHex.Trim();
+                string bodyFill = string.IsNullOrWhiteSpace(options.SolidBodyFillHex) ? "#A5A5A5" : options.SolidBodyFillHex.Trim();
                 var bodyGrp = new XElement(SvgHmiNamespaces.Svg + "g", new XAttribute("id", "layer-body-silhouette"));
                 usedLayerIds.Add("layer-body-silhouette");
 

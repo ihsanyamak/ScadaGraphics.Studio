@@ -50,7 +50,7 @@ public sealed class CitectNativeVectorOptions
     public bool AutoFillClosedWireframes { get; set; } = true;
 
     /// <summary>Default fill color applied to closed wireframe contours when <see cref="AutoFillClosedWireframes"/> is true.</summary>
-    public HmiColor DefaultWireframeFillColor { get; set; } = HmiColor.FromRgb(152, 162, 173);
+    public HmiColor DefaultWireframeFillColor { get; set; } = HmiColor.FromRgb(165, 165, 165);
 
     /// <summary>
     /// Traces the enclosed 2D outer body silhouette of wireframe CAD drawings (bridging T-junctions and
@@ -212,7 +212,7 @@ public static class CitectNativeVectorExporter
             if (silhouetteShapes.Count > 0 && opts.HighContrastWireframeLines)
             {
                 HmiColor contrastOutline = HmiColor.FromRgb(28, 36, 46);
-                HmiColor subtlePanelFill = HmiColor.FromRgb(166, 175, 186);
+                HmiColor subtlePanelFill = opts.DefaultWireframeFillColor;
                 for (int i = 0; i < closedShapes.Count; i++)
                 {
                     closedShapes[i] = closedShapes[i] with
@@ -467,7 +467,7 @@ public static class CitectNativeVectorExporter
             sb.AppendLine("' --- Optional: Pre-configure native Citect Fill -> Color (On/Off) ---");
             sb.AppendLine("On Error Resume Next");
             sb.AppendLine($"gb.PropertiesFillColourPut 0, \"{expr}\", \"\", \"\", \"\", \"\", False, 0, 0");
-            sb.AppendLine("gb.PropertiesFillColourColourPutEx 0, RGB(152, 162, 173), RGB(152, 162, 173), 0, 0");
+            sb.AppendLine("gb.PropertiesFillColourColourPutEx 0, RGB(165, 165, 165), RGB(165, 165, 165), 0, 0");
             sb.AppendLine("gb.PropertiesFillColourColourPutEx 1, RGB(34, 197, 94), RGB(34, 197, 94), 0, 0");
             sb.AppendLine("Err.Clear");
             sb.AppendLine("On Error GoTo 0");
