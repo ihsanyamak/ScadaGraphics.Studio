@@ -317,11 +317,22 @@ public sealed class WinCcOaExporterTests : IDisposable
 
             var oa = WinCcOaPanelExporter.ExportPanel(svghmi, doc.DisplayName, ScadaThemeRegistry.Isa101);
             Assert.NotEmpty(oa.Shapes);
+            Assert.DoesNotContain(oa.Shapes, s => s.Name.StartsWith("HIT_AREA", StringComparison.OrdinalIgnoreCase));
+
+            var panelDoc = XDocument.Parse(oa.PanelXml);
+            var hitShape = panelDoc.Root!.Element("shapes")!.Elements("shape")
+                .FirstOrDefault(s => s.Attribute("Name")?.Value == "HIT_AREA");
+            Assert.NotNull(hitShape);
+            Assert.Equal("RECTANGLE", hitShape!.Attribute("shapeType")?.Value);
+            Assert.NotNull(hitShape.Element("events")?.Elements("script").FirstOrDefault(sc => sc.Attribute("name")?.Value == "Clicked"));
+
             Assert.Contains("name=\"Clicked\"", oa.PanelXml);
             Assert.Contains("ChildPanelOnCentral", oa.PanelXml);
+            Assert.Contains("dpElementType(cmdDpe) != DPEL_BOOL", oa.PanelXml);
             Assert.Contains("dpSet(cmdDpe, !cur);", oa.PanelXml);
             Assert.Contains("getDollarValue(\"$dpCmd\")", oa.PanelXml);
             Assert.Contains("getDollarValue(\"$faceplate\")", oa.PanelXml);
+            Assert.Contains("$trendPanel", oa.PanelXml);
             Assert.Contains("V 4", oa.CompanionDpl);
             Assert.Contains("\tState\t21#2", oa.CompanionDpl);
             Assert.Contains("\tCmd\t23#3", oa.CompanionDpl);

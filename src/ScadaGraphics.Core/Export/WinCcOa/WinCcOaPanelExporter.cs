@@ -236,6 +236,30 @@ public static partial class WinCcOaPanelExporter
 
         var shapesEl = new XElement("shapes", ctx.ShapeElements);
 
+        // Add transparent top hit-area overlay shape so clicks over opaque equipment shapes fire in GEDI/Vision panel references
+        if (ctx.ShapeElements.Count > 0)
+        {
+            int hitSerial = ctx.NextSerialId++;
+            string hitName = ctx.AllocateShapeName("HIT_AREA", "RECTANGLE");
+            var hitProps = BuildCommonProperties(
+                hitSerial, 0, 0, "_Transparent", "_Transparent", "[solid]", "[solid,oneColor,JoinBevel,CapButt,0]");
+            hitProps.Add(new XElement("prop", new XAttribute("name", "BorderStyle"), "Normal"));
+            hitProps.Add(new XElement("prop", new XAttribute("name", "Location"), "0 0"));
+            hitProps.Add(new XElement("prop", new XAttribute("name", "Size"), $"{panelWidth} {panelHeight}"));
+            hitProps.Add(new XElement("prop", new XAttribute("name", "Transformable"), "True"));
+
+            shapesEl.Add(new XElement("shape",
+                new XAttribute("Name", hitName),
+                new XAttribute("shapeType", "RECTANGLE"),
+                new XAttribute("layerId", 0),
+                hitProps,
+                new XElement("events",
+                    new XElement("script",
+                        new XAttribute("name", "Clicked"),
+                        new XAttribute("isEscaped", "1"),
+                        new XCData(clickedScript)))));
+        }
+
         var panelEl = new XElement("panel",
             new XAttribute("version", "14"),
             new XElement("properties",
@@ -257,11 +281,7 @@ public static partial class WinCcOaPanelExporter
                 new XElement("script",
                     new XAttribute("name", "Initialize"),
                     new XAttribute("isEscaped", "1"),
-                    new XCData(initScript)),
-                new XElement("script",
-                    new XAttribute("name", "Clicked"),
-                    new XAttribute("isEscaped", "1"),
-                    new XCData(clickedScript))),
+                    new XCData(initScript))),
             layersEl,
             shapesEl);
 
@@ -866,7 +886,8 @@ public static partial class WinCcOaPanelExporter
         sb.AppendLine();
         sb.AppendLine("void toggleCommandDpe(string cmdDpe)");
         sb.AppendLine("{");
-        sb.AppendLine("  if (cmdDpe == \"\") return;");
+        sb.AppendLine("  if (cmdDpe == \"\" || !dpExists(cmdDpe)) return;");
+        sb.AppendLine("  if (dpElementType(cmdDpe) != DPEL_BOOL) return;");
         sb.AppendLine("  bool cur = FALSE;");
         sb.AppendLine("  dpGet(cmdDpe, cur);");
         sb.AppendLine("  dpSet(cmdDpe, !cur);");
@@ -874,8 +895,9 @@ public static partial class WinCcOaPanelExporter
         sb.AppendLine();
         sb.AppendLine("void openChannelTrend(string trendDpe)");
         sb.AppendLine("{");
-        sb.AppendLine("  if (trendDpe != \"\")");
-        sb.AppendLine("    ChildPanelOnCentral(\"vision/trend/trend.pnl\", \"Trend: \" + trendDpe, makeDynString(\"$dpe:\" + trendDpe));");
+        sb.AppendLine("  if (trendDpe == \"\") return;");
+        sb.AppendLine("  string trendPnl = isDollarDefined(\"$trendPanel\") && getDollarValue(\"$trendPanel\") != \"\" ? getDollarValue(\"$trendPanel\") : \"vision/graphicalFrame/trend.pnl\";");
+        sb.AppendLine("  ChildPanelOnCentral(trendPnl, \"Trend: \" + trendDpe, makeDynString(\"$dpe:\" + trendDpe));");
         sb.AppendLine("}");
         return sb.ToString();
     }
@@ -917,7 +939,7 @@ public static partial class WinCcOaPanelExporter
         sb.AppendLine($"# Companion WinCC OA V4 DPT template for panel '{panelName}' (import via WCCOAascii -in)");
         sb.AppendLine("V 4");
         sb.AppendLine();
-        sb.AppendLine("# Datapoint/DpId");
+        sb.AppendLine("# DatapointType");
         sb.AppendLine("TypeName");
         sb.AppendLine($"{dpt}.{dpt}\t1#1");
         sb.AppendLine("\tState\t21#2");

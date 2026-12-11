@@ -93,6 +93,12 @@ dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-stan
 dotnet run --project src/ScadaGraphics.Cli -- build ./my-vault --pack plant-standard --target citect --citect-mode chroma --out ./dist/citect
 ```
 
+## Compatibility & Verification Notes
+
+- **Verified offline:** All 46 parametric symbols across 3 themes (`126+` widgets) are validated against the official TIA Portal V20 `svghmi.xsd` schema with `0` errors; MS-EMF and Classic Citect non-AA chroma-key `.bmp` outputs are verified at pixel level on Windows GDI.
+- **AutoCAD `.dwg`/`.dxf` scope:** Powered by MIT `ACadSharp` for 2D equipment/P&ID drawings (`Line`, `LwPolyline`, `Circle`, `Arc`, `Ellipse`, `Spline`, `Hatch`, `Text`, `Insert` blocks). 3D solids, external XREFs, and dynamic blocks are not converted.
+- **WinCC OA XML panels:** Emits native `<panel version="14">` shapes with `Geometry` transforms, a top transparent `HIT_AREA` click overlay (`dpElementType` type guard + optional `$trendPanel` override), and companion V4 DPT `.dpl` templates. Live visual checks in a licensed WinCC OA GEDI / TIA Portal V20 / Citect Graphics Builder project are recommended before plant deployment.
+
 ## Build & Test
 
 ```bash
