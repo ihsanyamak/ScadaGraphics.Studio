@@ -251,6 +251,23 @@ public sealed class CadImportOptions
     public bool AutoRemapAciWhite { get; set; } = true;
 
     /// <summary>
+    /// Traces the enclosed 2D outer body silhouette of wireframe CAD drawings (bridging T-junctions and
+    /// small 1-2 px drafting gaps) and inserts a solid filled <c>&lt;g id="layer-body-silhouette"&gt;</c>
+    /// polygon behind the CAD linework so WinCC <c>BodyColor</c>/<c>State</c>, WinCC OA <c>backCol</c>,
+    /// and Citect <c>Fill -&gt; Color</c> recolor the entire equipment body with zero hollow gaps.
+    /// </summary>
+    public bool GenerateSolidBodySilhouette { get; set; }
+
+    /// <summary>
+    /// When <see cref="GenerateSolidBodySilhouette"/> emits a solid body polygon, converts neon CAD wireframe
+    /// strokes to dark charcoal (<c>#1C242E</c>) so internal equipment details stay readable across all SCADA state colors.
+    /// </summary>
+    public bool HighContrastLinesOnSolidBody { get; set; } = true;
+
+    /// <summary>Default fill color applied to the generated outer body silhouette polygon.</summary>
+    public string SolidBodyFillHex { get; set; } = "#98A2AD";
+
+    /// <summary>
     /// Curve sampling density (segments per spline / arc / hatch edge) prior to RDP simplification.
     /// </summary>
     public int CurveSamplePrecision { get; set; } = 24;

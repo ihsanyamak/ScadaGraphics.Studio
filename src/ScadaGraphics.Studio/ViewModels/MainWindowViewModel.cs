@@ -222,6 +222,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private double _cadMinFeatureSize = 0.35;
     [ObservableProperty] private int _cadDecimalPlaces = 1;
     [ObservableProperty] private bool _cadMergePaths = true;
+    [ObservableProperty] private bool _cadSolidBodySilhouette = true;
     [ObservableProperty] private bool _cadRemapWhiteLines = true;
     [ObservableProperty] private bool _cadIncludeText = true;
     [ObservableProperty] private bool _cadIncludeHatches = true;
@@ -538,10 +539,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             string bindFallbackNote = string.Empty;
             if (SelectedCadAutoBind.Mode is DynamicBindMode mode)
             {
+                bool targetSilhouetteOnly =
+                    finalXml.Contains("id=\"layer-body-silhouette\"", StringComparison.Ordinal) &&
+                    mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill;
+
                 DynamicBindResult bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
                 {
                     Mode = mode,
-                    TargetKind = BindTargetKind.AllShapes,
+                    TargetKind = targetSilhouetteOnly ? BindTargetKind.LayerOrGroup : BindTargetKind.AllShapes,
+                    TargetSelector = targetSilhouetteOnly ? "layer-body-silhouette" : null,
                     AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
                     Theme = SelectedTheme,
                     WidgetName = baseName,
@@ -624,6 +630,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             DecimalPlaces = CadDecimalPlaces,
             MergePathsByStyle = CadMergePaths,
             AutoRemapAciWhite = CadRemapWhiteLines,
+            GenerateSolidBodySilhouette = CadSolidBodySilhouette,
+            HighContrastLinesOnSolidBody = CadSolidBodySilhouette,
             IncludeText = CadIncludeText,
             IncludeHatches = CadIncludeHatches,
             CropBounds = includeCrop ? ActiveCadCropBounds : null,
@@ -1390,6 +1398,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnCadMinFeatureSizeChanged(double value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
     partial void OnCadDecimalPlacesChanged(int value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
     partial void OnCadMergePathsChanged(bool value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadSolidBodySilhouetteChanged(bool value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
     partial void OnCadRemapWhiteLinesChanged(bool value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
     partial void OnCadIncludeTextChanged(bool value) => RefreshCadAll();
     partial void OnCadIncludeHatchesChanged(bool value) => RefreshCadAll();

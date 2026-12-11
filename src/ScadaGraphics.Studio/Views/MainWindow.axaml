@@ -327,6 +327,9 @@
                         </Grid>
 
                         <WrapPanel Orientation="Horizontal">
+                          <CheckBox IsChecked="{Binding CadSolidBodySilhouette}" FontSize="11" Margin="0,0,10,0" ToolTip.Tip="Trace solid filled outer body polygon behind CAD wireframes so WinCC BodyColor/State, WinCC OA backCol, and Citect Fill->Color fill the entire machine with zero hollow gaps">
+                            <TextBlock Text="Solid body" />
+                          </CheckBox>
                           <CheckBox Content="Merge paths" IsChecked="{Binding CadMergePaths}" FontSize="11" Margin="0,0,10,0" />
                           <CheckBox Content="Remap white" IsChecked="{Binding CadRemapWhiteLines}" FontSize="11" Margin="0,0,10,0" />
                           <CheckBox Content="Text" IsChecked="{Binding CadIncludeText}" FontSize="11" Margin="0,0,10,0" />

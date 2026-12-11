@@ -533,6 +533,8 @@ public static class CliApplication
             IncludeText = !opts.ContainsKey("no-text"),
             IncludeHatches = !opts.ContainsKey("no-hatches"),
             MergePathsByStyle = !opts.ContainsKey("no-merge"),
+            GenerateSolidBodySilhouette = opts.ContainsKey("solid-body"),
+            HighContrastLinesOnSolidBody = opts.ContainsKey("solid-body"),
             DecimalPlaces = TryGetInt(opts, "decimals", 1)
         };
 
@@ -561,7 +563,13 @@ public static class CliApplication
         if (opts.TryGetValue("bind", out string? bindStr) && !string.IsNullOrWhiteSpace(bindStr))
         {
             DynamicBindMode mode = ParseBindMode(bindStr);
-            var (targetKind, targetSel) = ParseBindTarget(opts.GetValueOrDefault("target"));
+            string? explicitTarget = opts.GetValueOrDefault("target");
+            bool targetSilhouetteOnly = string.IsNullOrWhiteSpace(explicitTarget) &&
+                outputXml.Contains("id=\"layer-body-silhouette\"", StringComparison.Ordinal) &&
+                mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill;
+            var (targetKind, targetSel) = targetSilhouetteOnly
+                ? (BindTargetKind.LayerOrGroup, "layer-body-silhouette")
+                : ParseBindTarget(explicitTarget);
             bindRes = SvgDynamicBinder.ApplyBinding(outputXml, new DynamicBindOptions
             {
                 Mode = mode,
@@ -820,7 +828,7 @@ public static class CliApplication
     private static readonly HashSet<string> BooleanFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "fix", "widget", "json", "no-seed", "no-sanitize", "help",
-        "inspect", "badges", "no-filter-noisy", "include-hidden", "no-text", "no-hatches", "no-merge"
+        "inspect", "badges", "no-filter-noisy", "include-hidden", "no-text", "no-hatches", "no-merge", "solid-body"
     };
 
     private static Dictionary<string, string?> ParseOptions(string[] args, out List<string> positionals)
@@ -896,7 +904,7 @@ public static class CliApplication
         stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa|citect-vbs] --out <file>");
         stdout.WriteLine("  lint <file.svg|.svghmi> [--widget] [--fix] [--out <fixed-file>] [--json]");
         stdout.WriteLine("  cad-import <file.dwg|.dxf> [--inspect] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>]");
-        stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge]");
+        stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge] [--solid-body]");
         stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--badges]");
         stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml|.vbs>");
         stdout.WriteLine("  bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] --mode body-color|stroke-color|state-fill|state-stroke|fill-level");

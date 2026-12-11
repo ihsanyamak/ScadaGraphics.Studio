@@ -190,8 +190,11 @@ public static class CitectNativeVectorExporter
 
         // For wireframe CAD drawings (T-junction lines / hollow main housings), trace solid outer body silhouette polygon(s)
         // so Citect Fill -> Color fills the ENTIRE equipment body cleanly with zero hollow gaps!
+        // Skip if CadGeometryOptimizer already injected a #cad-body-silhouette polygon into the SVG.
         List<CitectVectorShape> silhouetteShapes = [];
+        bool alreadyHasCadSilhouette = evaluatedSvg.Contains("cad-body-silhouette", StringComparison.OrdinalIgnoreCase);
         bool needsSilhouette = opts.GenerateSolidBodySilhouette &&
+            !alreadyHasCadSilhouette &&
             openShapes.Count >= 3 &&
             (ctx.OriginalFilledShapeCount == 0 || openShapes.Count > ctx.OriginalFilledShapeCount * 2);
 

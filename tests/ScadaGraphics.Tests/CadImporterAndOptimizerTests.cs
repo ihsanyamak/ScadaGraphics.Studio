@@ -5,6 +5,7 @@ using ACadSharp.IO;
 using ACadSharp.Tables;
 using CSMath;
 using ScadaGraphics.Cad;
+using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
 using ScadaGraphics.Rendering.Skia;
@@ -604,5 +605,49 @@ public sealed class CadImporterAndOptimizerTests : IDisposable
         Assert.True(scene.WorldBounds.MinX >= 24999.0, $"Expected spline hatch MinX >= 24999, got {scene.WorldBounds.MinX}");
         Assert.True(scene.WorldBounds.MinY >= 4999.0, $"Expected spline hatch MinY >= 4999, got {scene.WorldBounds.MinY}");
         Assert.True(scene.WorldBounds.MaxX <= 25121.0, $"Expected spline hatch MaxX <= 25121, got {scene.WorldBounds.MaxX}");
+    }
+
+    [Fact]
+    public void CadImporter_SolidBodySilhouette_WorksEndToEndForWinCcSvghmiAndWinCcOaPanel()
+    {
+        // L-shaped CAD wireframe built from separate open LINEs with internal T-junction dividers
+        var doc = new CadDocument(ACadVersion.AC1027);
+        var layer = new Layer("MACHINE") { Color = Color.Green };
+        doc.Layers.Add(layer);
+        doc.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(200, 0, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(200, 0, 0), new XYZ(200, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(200, 80, 0), new XYZ(120, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(120, 80, 0), new XYZ(120, 160, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(120, 160, 0), new XYZ(0, 160, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(0, 160, 0), new XYZ(0, 0, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(0, 80, 0), new XYZ(120, 80, 0)) { Layer = layer });
+        doc.Entities.Add(new Line(new XYZ(60, 0, 0), new XYZ(60, 160, 0)) { Layer = layer });
+
+        CadImportResult res = CadImporter.Import(CadImporter.FromDocument(doc), new CadImportOptions
+        {
+            GenerateSolidBodySilhouette = true,
+            HighContrastLinesOnSolidBody = true,
+            MergePathsByStyle = false
+        });
+
+        Assert.Contains("id=\"layer-body-silhouette\"", res.SvgXml);
+        Assert.Contains("id=\"cad-body-silhouette\"", res.SvgXml);
+        Assert.Contains("stroke=\"#1C242E\"", res.SvgXml);
+        Assert.DoesNotContain("#00FF00", res.SvgXml);
+
+        // 1. WinCC Unified / RT Prof V20 dynamic BodyColor binding -> 0 Portal V20 XSD lint errors
+        DynamicBindResult bound = SvgDynamicBinder.ApplyBinding(res.SvgXml, new DynamicBindOptions
+        {
+            Mode = DynamicBindMode.DirectBodyColor,
+            TargetKind = BindTargetKind.AllShapes,
+            WidgetName = "SolidMachine"
+        });
+        Assert.True(bound.BoundElementCount >= 1);
+        Assert.Equal(0, bound.LintReport.ErrorCount);
+        Assert.Contains("hmi-bind:fill", bound.BoundXml);
+
+        // 2. WinCC OA native XML panel -> #cad-body-silhouette becomes an editable POLYGON with dynamic backCol
+        WinCcOaPanelExportResult oa = WinCcOaPanelExporter.ExportPanel(bound.BoundXml, "SolidMachine");
+        Assert.Contains(oa.Shapes, s => s.Name.Contains("cad_body_silhouette", StringComparison.OrdinalIgnoreCase) && s.ShapeType == "POLYGON" && s.IsDynamicFill);
     }
 }

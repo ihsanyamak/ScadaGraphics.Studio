@@ -462,10 +462,57 @@ public static partial class CadGeometryOptimizer
         var includedLayers = new List<string>();
         string swText = Fmt(strokeWidth, Math.Max(1, decimals));
 
+        // Optional: trace solid closed outer body silhouette polygon(s) behind CAD wireframe linework
+        // so WinCC Unified/RT Prof/Classic (.svghmi BodyColor/State), WinCC OA (POLYGON backCol), and Citect (Fill->Color)
+        // fill the entire machine housing cleanly with zero hollow T-junction gaps.
+        bool applyHighContrastStrokes = false;
+        if (options.GenerateSolidBodySilhouette && layerOrder.Count > 0)
+        {
+            List<List<(double X, double Y)>> silhouetteLoops = ExtractSolidBodySilhouetteLoops(layerBuckets.Values, vbW, vbH, decimals);
+            if (silhouetteLoops.Count > 0)
+            {
+                string bodyFill = string.IsNullOrWhiteSpace(options.SolidBodyFillHex) ? "#98A2AD" : options.SolidBodyFillHex.Trim();
+                var bodyGrp = new XElement(SvgHmiNamespaces.Svg + "g", new XAttribute("id", "layer-body-silhouette"));
+                usedLayerIds.Add("layer-body-silhouette");
+
+                for (int i = 0; i < silhouetteLoops.Count; i++)
+                {
+                    List<(double X, double Y)> loop = silhouetteLoops[i];
+                    string shapeId = i == 0 ? "cad-body-silhouette" : $"cad-body-silhouette-{i + 1}";
+                    bodyGrp.Add(new XElement(SvgHmiNamespaces.Svg + "path",
+                        new XAttribute("id", shapeId),
+                        new XAttribute("d", BuildPolygonPathData(loop, closed: true, decimals)),
+                        new XAttribute("fill", bodyFill),
+                        new XAttribute("stroke", "#1C242E"),
+                        new XAttribute("stroke-width", swText),
+                        new XAttribute("stroke-linejoin", "round")));
+                    outputElements++;
+                    optimizedVertices += loop.Count;
+                }
+
+                root.Add(bodyGrp);
+                applyHighContrastStrokes = options.HighContrastLinesOnSolidBody;
+            }
+        }
+
         foreach (string layerName in layerOrder)
         {
             List<CadPrimitive> items = layerBuckets[layerName];
             if (items.Count == 0) continue;
+
+            if (applyHighContrastStrokes)
+            {
+                const string contrastHex = "#1C242E";
+                items = items.Select(p => p switch
+                {
+                    CadPolylinePrimitive pl => (CadPrimitive)(pl with { StrokeHex = contrastHex }),
+                    CadCompoundPathPrimitive cp => cp with { StrokeHex = contrastHex },
+                    CadCirclePrimitive c => c with { StrokeHex = contrastHex },
+                    CadEllipsePrimitive e => e with { StrokeHex = contrastHex },
+                    CadTextPrimitive t => t with { TextColorHex = contrastHex },
+                    _ => p
+                }).ToList();
+            }
 
             string layerId = AllocateUniqueLayerId(layerName, usedLayerIds);
             var layerGrp = new XElement(SvgHmiNamespaces.Svg + "g", new XAttribute("id", layerId));
@@ -577,6 +624,17 @@ public static partial class CadGeometryOptimizer
             ViewBoxHeight: vbH);
 
         return (svgXml, stats);
+    }
+
+    private static string BuildPolygonPathData(IReadOnlyList<(double X, double Y)> pts, bool closed, int decimals)
+    {
+        var d = new StringBuilder(pts.Count * 10);
+        d.Append('M').Append(Fmt(pts[0].X, decimals)).Append(' ').Append(Fmt(pts[0].Y, decimals));
+        for (int i = 1; i < pts.Count; i++)
+            d.Append('L').Append(Fmt(pts[i].X, decimals)).Append(' ').Append(Fmt(pts[i].Y, decimals));
+        if (closed)
+            d.Append('Z');
+        return d.ToString();
     }
 
     private static XElement? BuildSingleElement(CadPrimitive item, string swText, int decimals)
@@ -986,4 +1044,297 @@ public static partial class CadGeometryOptimizer
 
     [GeneratedRegex(@"[^a-z0-9_]+")]
     private static partial Regex SafeLayerIdRegex();
+
+    /// <summary>
+    /// Traces closed 2D outer body silhouette polygon(s) in normalized SVG viewBox space using 2x oversampled
+    /// grid rasterization + morphological gap sealing + exterior flood-fill + CW crack-contour tracing + closed RDP.
+    /// </summary>
+    private static List<List<(double X, double Y)>> ExtractSolidBodySilhouetteLoops(
+        IEnumerable<List<CadPrimitive>> layerBuckets,
+        double vbW,
+        double vbH,
+        int decimals)
+    {
+        if (vbW < 8 || vbH < 8)
+            return [];
+
+        // Oversample up to 2x (capped at 640px max side) for crisp sub-unit wall accuracy in <5 ms
+        double gridScale = Math.Min(2.0, 620.0 / Math.Max(vbW, vbH));
+        if (gridScale < 0.25) gridScale = 0.25;
+
+        const int pad = 6;
+        int gw = Math.Clamp((int)Math.Ceiling(vbW * gridScale) + pad * 2 + 2, 24, 680);
+        int gh = Math.Clamp((int)Math.Ceiling(vbH * gridScale) + pad * 2 + 2, 24, 680);
+        int stampRadius = gridScale >= 1.5 ? 2 : 1;
+
+        var wall = new byte[gw * gh];
+
+        void Stamp(int x, int y)
+        {
+            for (int dy = -stampRadius; dy <= stampRadius; dy++)
+            {
+                int ny = y + dy;
+                if ((uint)ny >= (uint)gh) continue;
+                int row = ny * gw;
+                for (int dx = -stampRadius; dx <= stampRadius; dx++)
+                {
+                    int nx = x + dx;
+                    if ((uint)nx < (uint)gw)
+                        wall[row + nx] = 1;
+                }
+            }
+        }
+
+        void RasterSeg(double ax, double ay, double bx, double by)
+        {
+            int x0 = (int)Math.Round(ax * gridScale) + pad;
+            int y0 = (int)Math.Round(ay * gridScale) + pad;
+            int x1 = (int)Math.Round(bx * gridScale) + pad;
+            int y1 = (int)Math.Round(by * gridScale) + pad;
+
+            int dx = Math.Abs(x1 - x0);
+            int dy = Math.Abs(y1 - y0);
+            int sx = x0 < x1 ? 1 : -1;
+            int sy = y0 < y1 ? 1 : -1;
+            int err = dx - dy;
+            while (true)
+            {
+                Stamp(x0, y0);
+                if (x0 == x1 && y0 == y1) break;
+                int e2 = err * 2;
+                if (e2 > -dy) { err -= dy; x0 += sx; }
+                if (e2 < dx) { err += dx; y0 += sy; }
+            }
+        }
+
+        int primCount = 0;
+        foreach (List<CadPrimitive> bucket in layerBuckets)
+        {
+            foreach (CadPrimitive p in bucket)
+            {
+                switch (p)
+                {
+                    case CadPolylinePrimitive pl when pl.Points.Count >= 2:
+                        primCount++;
+                        for (int i = 1; i < pl.Points.Count; i++)
+                            RasterSeg(pl.Points[i - 1].X, pl.Points[i - 1].Y, pl.Points[i].X, pl.Points[i].Y);
+                        if (pl.IsClosed && pl.Points.Count >= 3)
+                            RasterSeg(pl.Points[^1].X, pl.Points[^1].Y, pl.Points[0].X, pl.Points[0].Y);
+                        break;
+
+                    case CadCompoundPathPrimitive cp:
+                        primCount++;
+                        foreach (var lp in cp.Loops)
+                        {
+                            if (lp.Count < 3) continue;
+                            for (int i = 0; i < lp.Count; i++)
+                            {
+                                var a = lp[i];
+                                var b = lp[(i + 1) % lp.Count];
+                                RasterSeg(a.X, a.Y, b.X, b.Y);
+                            }
+                        }
+                        break;
+
+                    case CadCirclePrimitive c when c.Radius > 0.25:
+                    {
+                        primCount++;
+                        const int segs = 24;
+                        double px = c.Cx + c.Radius, py = c.Cy;
+                        for (int s = 1; s <= segs; s++)
+                        {
+                            double a = s * 2.0 * Math.PI / segs;
+                            double nx = c.Cx + c.Radius * Math.Cos(a);
+                            double ny = c.Cy + c.Radius * Math.Sin(a);
+                            RasterSeg(px, py, nx, ny);
+                            px = nx; py = ny;
+                        }
+                        break;
+                    }
+
+                    case CadEllipsePrimitive e when e.Rx > 0.25 && e.Ry > 0.25:
+                    {
+                        primCount++;
+                        const int segs = 24;
+                        double cosR = Math.Cos(e.RotationRad);
+                        double sinR = Math.Sin(e.RotationRad);
+                        double px = e.Cx + e.Rx * cosR;
+                        double py = e.Cy + e.Rx * sinR;
+                        for (int s = 1; s <= segs; s++)
+                        {
+                            double a = s * 2.0 * Math.PI / segs;
+                            double lx = e.Rx * Math.Cos(a);
+                            double ly = e.Ry * Math.Sin(a);
+                            double nx = e.Cx + lx * cosR - ly * sinR;
+                            double ny = e.Cy + lx * sinR + ly * cosR;
+                            RasterSeg(px, py, nx, ny);
+                            px = nx; py = ny;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (primCount == 0)
+            return [];
+
+        // Exterior BFS flood-fill from (0, 0)
+        var outside = new byte[gw * gh];
+        var queue = new int[gw * gh];
+        int qHead = 0, qTail = 0;
+        if (wall[0] == 0)
+        {
+            outside[0] = 1;
+            queue[qTail++] = 0;
+        }
+        while (qHead < qTail)
+        {
+            int idx = queue[qHead++];
+            int x = idx % gw;
+            int y = idx / gw;
+            if (x > 0 && outside[idx - 1] == 0 && wall[idx - 1] == 0) { outside[idx - 1] = 1; queue[qTail++] = idx - 1; }
+            if (x + 1 < gw && outside[idx + 1] == 0 && wall[idx + 1] == 0) { outside[idx + 1] = 1; queue[qTail++] = idx + 1; }
+            if (y > 0 && outside[idx - gw] == 0 && wall[idx - gw] == 0) { outside[idx - gw] = 1; queue[qTail++] = idx - gw; }
+            if (y + 1 < gh && outside[idx + gw] == 0 && wall[idx + gw] == 0) { outside[idx + gw] = 1; queue[qTail++] = idx + gw; }
+        }
+
+        // Erode solid interior by stampRadius passes to cancel dilation exactly and drop stray 1px exterior whiskers
+        var current = new byte[gw * gh];
+        for (int i = 0; i < current.Length; i++)
+            current[i] = outside[i] == 0 ? (byte)1 : (byte)0;
+
+        var next = new byte[gw * gh];
+        for (int pass = 0; pass < stampRadius; pass++)
+        {
+            Array.Clear(next, 0, next.Length);
+            for (int y = 1; y < gh - 1; y++)
+            {
+                int row = y * gw;
+                for (int x = 1; x < gw - 1; x++)
+                {
+                    int idx = row + x;
+                    if (current[idx] != 0 &&
+                        current[idx - 1] != 0 &&
+                        current[idx + 1] != 0 &&
+                        current[idx - gw] != 0 &&
+                        current[idx + gw] != 0)
+                    {
+                        next[idx] = 1;
+                    }
+                }
+            }
+            (current, next) = (next, current);
+        }
+
+        // Build clockwise directed crack-contour boundary edges
+        var outgoing = new Dictionary<int, List<(int To, int Dir)>>();
+        void AddEdge(int x0, int y0, int x1, int y1, int dir)
+        {
+            int fk = (y0 << 16) | x0;
+            int tk = (y1 << 16) | x1;
+            if (!outgoing.TryGetValue(fk, out var list))
+            {
+                list = new List<(int, int)>(2);
+                outgoing[fk] = list;
+            }
+            list.Add((tk, dir));
+        }
+
+        for (int y = 1; y < gh - 1; y++)
+        {
+            int row = y * gw;
+            for (int x = 1; x < gw - 1; x++)
+            {
+                if (current[row + x] == 0) continue;
+                if (current[row - gw + x] == 0) AddEdge(x, y, x + 1, y, 0);
+                if (current[row + x + 1] == 0) AddEdge(x + 1, y, x + 1, y + 1, 1);
+                if (current[row + gw + x] == 0) AddEdge(x + 1, y + 1, x, y + 1, 2);
+                if (current[row + x - 1] == 0) AddEdge(x, y + 1, x, y, 3);
+            }
+        }
+
+        var found = new List<(double Area, List<(double X, double Y)> Pts)>();
+        double minAreaGrid = 24.0 * gridScale * gridScale;
+
+        foreach (int startKey in outgoing.Keys.ToList())
+        {
+            while (outgoing.TryGetValue(startKey, out var startEdges) && startEdges.Count > 0)
+            {
+                var first = startEdges[^1];
+                startEdges.RemoveAt(startEdges.Count - 1);
+
+                var gridLoop = new List<(double X, double Y)>();
+                int cur = first.To;
+                int prevDir = first.Dir;
+                gridLoop.Add((startKey & 0xFFFF, startKey >> 16));
+
+                int guard = 0;
+                while (cur != startKey && guard++ < gw * gh)
+                {
+                    int cx = cur & 0xFFFF;
+                    int cy = cur >> 16;
+                    if (!outgoing.TryGetValue(cur, out var nextEdges) || nextEdges.Count == 0)
+                        break;
+
+                    int pickIdx = 0;
+                    if (nextEdges.Count > 1)
+                    {
+                        int preferredDir = (prevDir + 1) & 3;
+                        for (int i = 0; i < nextEdges.Count; i++)
+                        {
+                            if (nextEdges[i].Dir == preferredDir) { pickIdx = i; break; }
+                        }
+                    }
+
+                    var chosen = nextEdges[pickIdx];
+                    nextEdges.RemoveAt(pickIdx);
+                    if (chosen.Dir != prevDir)
+                        gridLoop.Add((cx, cy));
+
+                    cur = chosen.To;
+                    prevDir = chosen.Dir;
+                }
+
+                if (cur != startKey || gridLoop.Count < 3)
+                    continue;
+
+                double area2 = 0;
+                for (int i = 0; i < gridLoop.Count; i++)
+                {
+                    var a = gridLoop[i];
+                    var b = gridLoop[(i + 1) % gridLoop.Count];
+                    area2 += a.X * b.Y - b.X * a.Y;
+                }
+                double area = area2 * 0.5;
+                if (area < minAreaGrid)
+                    continue;
+
+                // Convert back to normalized SVG viewBox coordinates & simplify with RDP
+                var svgLoop = new List<(double X, double Y)>(gridLoop.Count);
+                foreach (var (gx, gy) in gridLoop)
+                    svgLoop.Add(((gx - pad) / gridScale, (gy - pad) / gridScale));
+
+                List<(double X, double Y)> simplified = SimplifyPolylineRdp(svgLoop, tolerance: 0.9, isClosed: true);
+                var rounded = new List<(double X, double Y)>(simplified.Count);
+                foreach (var pt in simplified)
+                {
+                    var rp = (Math.Round(pt.X, decimals), Math.Round(pt.Y, decimals));
+                    if (rounded.Count == 0 || rounded[^1] != rp)
+                        rounded.Add(rp);
+                }
+                if (rounded.Count > 2 && rounded[0] == rounded[^1])
+                    rounded.RemoveAt(rounded.Count - 1);
+
+                if (rounded.Count >= 3)
+                    found.Add((area, rounded));
+            }
+        }
+
+        return found
+            .OrderByDescending(x => x.Area)
+            .Take(8)
+            .Select(x => x.Pts)
+            .ToList();
+    }
 }
