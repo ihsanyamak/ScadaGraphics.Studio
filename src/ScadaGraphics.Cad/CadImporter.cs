@@ -114,11 +114,131 @@ public static partial class CadImporter
         CadImportOptions opts = options ?? new CadImportOptions();
         CadDocument doc = loaded.Document;
 
-        var warnings = new List<string>(loaded.LoadWarnings);
+        CadExtractedCacheEntry extracted = GetOrExtractPrimitives(loaded, opts);
+        var warnings = new List<string>(loaded.LoadWarnings.Count + extracted.Warnings.Count);
+        warnings.AddRange(loaded.LoadWarnings);
+        warnings.AddRange(extracted.Warnings);
 
-        // Select source container (ModelSpace or named user Block)
-        IEnumerable<Entity> sourceEntities;
+        var (filtered, droppedNoisy) = FilterPrimitives(doc, extracted.Primitives, opts, applyCrop: true);
+        IReadOnlyList<CadPrimitive> rawBaseline = opts.CropBounds.HasValue ? filtered : extracted.Primitives;
+
+        var (svgXml, stats) = CadGeometryOptimizer.OptimizeAndBuildSvg(
+            rawBaseline,
+            filtered,
+            droppedNoisy,
+            extracted.SourceBlockName,
+            opts);
+
+        return new CadImportResult(svgXml, stats, loaded.Summary, warnings);
+    }
+
+    /// <summary>
+    /// Builds a lightweight world-coordinate vector scene (<see cref="CadViewportScene"/>) filtered by active layers
+    /// (without applying crop) for razor-sharp, zoomable Skia viewport rendering and click-to-pick block hit-testing.
+    /// </summary>
+    public static CadViewportScene BuildViewportScene(CadLoadedDocument loaded, CadImportOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(loaded);
+        CadImportOptions opts = options ?? new CadImportOptions();
+        CadDocument doc = loaded.Document;
+
+        CadExtractedCacheEntry extracted = GetOrExtractPrimitives(loaded, opts);
+        var (visiblePrims, _) = FilterPrimitives(doc, extracted.Primitives, opts, applyCrop: false);
+
+        var polylines = new List<CadViewportPolyline>(visiblePrims.Count);
+        var circles = new List<CadViewportCircle>();
+        var ellipses = new List<CadViewportEllipse>();
+        var texts = new List<CadViewportText>();
+        CadWorldBounds worldBounds = CadWorldBounds.Empty;
+
+        foreach (CadPrimitive prim in visiblePrims)
+        {
+            switch (prim)
+            {
+                case CadPolylinePrimitive poly when poly.Points.Count >= 2:
+                {
+                    var xy = new float[poly.Points.Count * 2];
+                    float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+                    float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+                    for (int i = 0; i < poly.Points.Count; i++)
+                    {
+                        float px = (float)poly.Points[i].X;
+                        float py = (float)poly.Points[i].Y;
+                        xy[i * 2] = px;
+                        xy[i * 2 + 1] = py;
+                        if (px < minX) minX = px;
+                        if (px > maxX) maxX = px;
+                        if (py < minY) minY = py;
+                        if (py > maxY) maxY = py;
+                    }
+                    if (float.IsFinite(minX) && float.IsFinite(maxX))
+                    {
+                        polylines.Add(new CadViewportPolyline(poly.Layer, poly.StrokeHex, poly.FillHex, xy, poly.IsClosed, minX, minY, maxX, maxY));
+                        worldBounds = worldBounds.Union(new CadWorldBounds(minX, minY, maxX, maxY));
+                    }
+                    break;
+                }
+                case CadCompoundPathPrimitive cp:
+                {
+                    foreach (var loop in cp.Loops)
+                    {
+                        if (loop.Count < 2) continue;
+                        var xy = new float[loop.Count * 2];
+                        float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+                        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+                        for (int i = 0; i < loop.Count; i++)
+                        {
+                            float px = (float)loop[i].X;
+                            float py = (float)loop[i].Y;
+                            xy[i * 2] = px;
+                            xy[i * 2 + 1] = py;
+                            if (px < minX) minX = px;
+                            if (px > maxX) maxX = px;
+                            if (py < minY) minY = py;
+                            if (py > maxY) maxY = py;
+                        }
+                        if (float.IsFinite(minX) && float.IsFinite(maxX))
+                        {
+                            polylines.Add(new CadViewportPolyline(cp.Layer, cp.StrokeHex, cp.FillHex, xy, IsClosed: true, minX, minY, maxX, maxY));
+                            worldBounds = worldBounds.Union(new CadWorldBounds(minX, minY, maxX, maxY));
+                        }
+                    }
+                    break;
+                }
+                case CadCirclePrimitive circ when circ.Radius > 0:
+                {
+                    circles.Add(new CadViewportCircle(circ.Layer, circ.StrokeHex, circ.FillHex, (float)circ.Cx, (float)circ.Cy, (float)circ.Radius));
+                    worldBounds = worldBounds.Union(new CadWorldBounds(circ.Cx - circ.Radius, circ.Cy - circ.Radius, circ.Cx + circ.Radius, circ.Cy + circ.Radius));
+                    break;
+                }
+                case CadEllipsePrimitive ell when ell.Rx > 0 && ell.Ry > 0:
+                {
+                    ellipses.Add(new CadViewportEllipse(ell.Layer, ell.StrokeHex, ell.FillHex, (float)ell.Cx, (float)ell.Cy, (float)ell.Rx, (float)ell.Ry, (float)(ell.RotationRad * 180.0 / Math.PI)));
+                    CadWorldBounds eb = ComputePrimitiveBounds(ell);
+                    worldBounds = worldBounds.Union(eb);
+                    break;
+                }
+                case CadTextPrimitive txt:
+                {
+                    texts.Add(new CadViewportText(txt.Layer, txt.TextColorHex, (float)txt.X, (float)txt.Y, (float)txt.Height, (float)txt.RotationDeg, txt.Text));
+                    worldBounds = worldBounds.Union(ComputePrimitiveBounds(txt));
+                    break;
+                }
+            }
+        }
+
+        if (!worldBounds.IsValid)
+            worldBounds = new CadWorldBounds(0, 0, 100, 100);
+
+        return new CadViewportScene(worldBounds, polylines, circles, ellipses, texts, extracted.BlockInstances);
+    }
+
+    private static CadExtractedCacheEntry GetOrExtractPrimitives(CadLoadedDocument loaded, CadImportOptions opts)
+    {
+        CadDocument doc = loaded.Document;
         string sourceBlockName;
+        IEnumerable<Entity> sourceEntities;
+
         if (string.IsNullOrWhiteSpace(opts.BlockName) ||
             opts.BlockName.Equals(ModelSpaceName, StringComparison.OrdinalIgnoreCase) ||
             opts.BlockName.Equals("ModelSpace", StringComparison.OrdinalIgnoreCase))
@@ -137,7 +257,14 @@ public static partial class CadImporter
             sourceBlockName = targetBlock.Name;
         }
 
+        int curvePrec = Math.Clamp(opts.CurveSamplePrecision, 8, 96);
+        string cacheKey = $"{sourceBlockName}|{opts.IncludeText}|{opts.IncludeHatches}|{opts.AutoRemapAciWhite}|{curvePrec}|{opts.MaxBlockRecursionDepth}";
+        if (loaded.ExtractionCache.TryGetValue(cacheKey, out CadExtractedCacheEntry? cached))
+            return cached;
+
         var allRaw = new List<CadPrimitive>();
+        var blockInstances = new List<CadBlockInstanceBox>();
+        var extractWarnings = new List<string>();
         var activeBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!sourceBlockName.Equals(ModelSpaceName, StringComparison.OrdinalIgnoreCase))
             activeBlocks.Add(sourceBlockName);
@@ -152,9 +279,20 @@ public static partial class CadImporter
             activeBlocks,
             opts,
             allRaw,
-            warnings);
+            extractWarnings,
+            blockInstances);
 
-        // Build layer visibility map from document table
+        var entry = new CadExtractedCacheEntry(sourceBlockName, allRaw, blockInstances, extractWarnings);
+        loaded.ExtractionCache[cacheKey] = entry;
+        return entry;
+    }
+
+    private static (List<CadPrimitive> Filtered, List<string> DroppedNoisy) FilterPrimitives(
+        CadDocument doc,
+        List<CadPrimitive> allRaw,
+        CadImportOptions opts,
+        bool applyCrop)
+    {
         var layerTable = new Dictionary<string, Layer>(StringComparer.OrdinalIgnoreCase);
         foreach (Layer l in doc.Layers)
             layerTable[l.Name] = l;
@@ -164,6 +302,8 @@ public static partial class CadImporter
 
         bool hasIncludeSet = opts.IncludedLayers is not null;
         bool hasExcludeSet = opts.ExcludedLayers is { Count: > 0 };
+        bool hasCrop = applyCrop && opts.CropBounds.HasValue && opts.CropBounds.Value.Normalized().IsValid;
+        CadWorldBounds crop = hasCrop ? opts.CropBounds!.Value.Normalized() : CadWorldBounds.Empty;
 
         foreach (CadPrimitive prim in allRaw)
         {
@@ -193,17 +333,86 @@ public static partial class CadImporter
             if (hasExcludeSet && opts.ExcludedLayers!.Contains(layerName))
                 continue;
 
+            if (hasCrop)
+            {
+                CadWorldBounds pb = ComputePrimitiveBounds(prim);
+                if (!pb.IsValid)
+                    continue;
+
+                if (opts.CropMode == CadCropMode.WindowInside)
+                {
+                    bool inside = prim is CadTextPrimitive txt
+                        ? crop.ContainsPoint(txt.X, txt.Y)
+                        : crop.ContainsBounds(pb);
+                    if (!inside)
+                        continue;
+                }
+                else
+                {
+                    if (!crop.Intersects(pb))
+                        continue;
+                }
+            }
+
             filtered.Add(prim);
         }
 
-        var (svgXml, stats) = CadGeometryOptimizer.OptimizeAndBuildSvg(
-            allRaw,
-            filtered,
-            droppedNoisy.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
-            sourceBlockName,
-            opts);
+        return (filtered, droppedNoisy.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList());
+    }
 
-        return new CadImportResult(svgXml, stats, loaded.Summary, warnings);
+    internal static CadWorldBounds ComputePrimitiveBounds(CadPrimitive prim)
+    {
+        switch (prim)
+        {
+            case CadPolylinePrimitive poly when poly.Points.Count > 0:
+            {
+                double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+                double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+                foreach (var (px, py) in poly.Points)
+                {
+                    if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+                    if (px < minX) minX = px;
+                    if (px > maxX) maxX = px;
+                    if (py < minY) minY = py;
+                    if (py > maxY) maxY = py;
+                }
+                return new CadWorldBounds(minX, minY, maxX, maxY);
+            }
+            case CadCompoundPathPrimitive cp:
+            {
+                double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+                double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+                foreach (var loop in cp.Loops)
+                {
+                    foreach (var (px, py) in loop)
+                    {
+                        if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+                        if (px < minX) minX = px;
+                        if (px > maxX) maxX = px;
+                        if (py < minY) minY = py;
+                        if (py > maxY) maxY = py;
+                    }
+                }
+                return new CadWorldBounds(minX, minY, maxX, maxY);
+            }
+            case CadCirclePrimitive c:
+                return new CadWorldBounds(c.Cx - c.Radius, c.Cy - c.Radius, c.Cx + c.Radius, c.Cy + c.Radius);
+            case CadEllipsePrimitive e:
+            {
+                double cos = Math.Cos(e.RotationRad);
+                double sin = Math.Sin(e.RotationRad);
+                double hx = Math.Sqrt(e.Rx * e.Rx * cos * cos + e.Ry * e.Ry * sin * sin);
+                double hy = Math.Sqrt(e.Rx * e.Rx * sin * sin + e.Ry * e.Ry * cos * cos);
+                return new CadWorldBounds(e.Cx - hx, e.Cy - hy, e.Cx + hx, e.Cy + hy);
+            }
+            case CadTextPrimitive t:
+            {
+                double approxW = Math.Max(t.Height, t.Text.Length * t.Height * 0.55);
+                return new CadWorldBounds(t.X, t.Y, t.X + approxW, t.Y + t.Height);
+            }
+            default:
+                return CadWorldBounds.Empty;
+        }
     }
 
     public static (CadImportResult CadResult, DynamicBindResult? BindResult, string FinalXml) ImportAndBind(
@@ -259,6 +468,7 @@ public static partial class CadImporter
             new(ModelSpaceName, doc.ModelSpace.Entities.Count)
         };
 
+        var userBlocks = new List<CadBlockInfo>();
         foreach (BlockRecord br in doc.BlockRecords)
         {
             if (string.IsNullOrWhiteSpace(br.Name) ||
@@ -269,8 +479,12 @@ public static partial class CadImporter
             }
             if (br.Entities.Count == 0)
                 continue;
-            blocks.Add(new CadBlockInfo(br.Name, br.Entities.Count));
+            userBlocks.Add(new CadBlockInfo(br.Name, br.Entities.Count));
         }
+
+        blocks.AddRange(userBlocks
+            .OrderByDescending(b => b.EntityCount)
+            .ThenBy(b => b.Name, StringComparer.OrdinalIgnoreCase));
 
         string version = doc.Header?.Version.ToString() ?? "Unknown";
         return new CadDrawingSummary(fileName, format, version, layers, blocks, doc.ModelSpace.Entities.Count);
@@ -360,7 +574,8 @@ public static partial class CadImporter
         HashSet<string> activeBlocks,
         CadImportOptions options,
         List<CadPrimitive> output,
-        List<string> warnings)
+        List<string> warnings,
+        List<CadBlockInstanceBox>? blockInstances = null)
     {
         int curvePrecision = Math.Clamp(options.CurveSamplePrecision, 8, 96);
 
@@ -560,7 +775,7 @@ public static partial class CadImporter
 
                 case Insert insert:
                 {
-                    ExpandInsert(insert, transform, effectiveLayer, effectiveLayerDef, effectiveColor, depth, activeBlocks, options, output, warnings);
+                    ExpandInsert(insert, transform, effectiveLayer, effectiveLayerDef, effectiveColor, depth, activeBlocks, options, output, warnings, blockInstances);
                     break;
                 }
             }
@@ -577,7 +792,8 @@ public static partial class CadImporter
         HashSet<string> activeBlocks,
         CadImportOptions options,
         List<CadPrimitive> output,
-        List<string> warnings)
+        List<string> warnings,
+        List<CadBlockInstanceBox>? blockInstances = null)
     {
         BlockRecord? block = insert.Block;
         if (block is null || (block.Entities.Count == 0 && insert.Attributes.Count == 0))
@@ -632,6 +848,7 @@ public static partial class CadImporter
                     AffineMatrix2D insertM = AffineMatrix2D.Multiply(AffineMatrix2D.Translate(tx, ty), localBody);
                     AffineMatrix2D combined = AffineMatrix2D.Multiply(ocsTransform, insertM);
 
+                    int startIdx = output.Count;
                     ExtractEntityList(
                         block.Entities,
                         combined,
@@ -642,7 +859,18 @@ public static partial class CadImporter
                         activeBlocks,
                         options,
                         output,
-                        warnings);
+                        warnings,
+                        blockInstances);
+
+                    if (blockInstances is not null && depth <= 2 && output.Count > startIdx && !string.IsNullOrWhiteSpace(bName))
+                    {
+                        CadWorldBounds instBounds = CadWorldBounds.Empty;
+                        for (int idx = startIdx; idx < output.Count; idx++)
+                            instBounds = instBounds.Union(ComputePrimitiveBounds(output[idx]));
+
+                        if (instBounds.IsValid && (instBounds.Width > 1e-6 || instBounds.Height > 1e-6))
+                            blockInstances.Add(new CadBlockInstanceBox(bName, output.Count - startIdx, instBounds, depth));
+                    }
                 }
             }
 
@@ -659,7 +887,8 @@ public static partial class CadImporter
                     activeBlocks,
                     options,
                     output,
-                    warnings);
+                    warnings,
+                    blockInstances);
             }
         }
         finally
@@ -810,49 +1039,55 @@ public static partial class CadImporter
         foreach (Hatch.BoundaryPath path in hatch.Paths)
         {
             var pts = new List<(double X, double Y)>();
-            try
+            foreach (Hatch.BoundaryPath.Edge edge in path.Edges)
             {
-                foreach (XY p in path.GetPoints(curvePrecision))
-                    pts.Add(transform.TransformPoint(p.X, p.Y));
-            }
-            catch
-            {
-                // Fallback to explicit boundary edge traversal if ACadSharp GetPoints throws on malformed edges
-                pts.Clear();
-                foreach (Hatch.BoundaryPath.Edge edge in path.Edges)
+                switch (edge)
                 {
-                    switch (edge)
+                    case Hatch.BoundaryPath.Polyline polyEdge when polyEdge.Vertices.Count >= 2:
                     {
-                        case Hatch.BoundaryPath.Polyline polyEdge when polyEdge.Vertices.Count >= 2:
+                        int cnt = polyEdge.Vertices.Count;
+                        int segs = polyEdge.IsClosed ? cnt : cnt - 1;
+                        for (int i = 0; i < segs; i++)
                         {
-                            int cnt = polyEdge.Vertices.Count;
-                            int segs = polyEdge.IsClosed ? cnt : cnt - 1;
-                            for (int i = 0; i < segs; i++)
-                            {
-                                XYZ v1 = polyEdge.Vertices[i];
-                                XYZ v2 = polyEdge.Vertices[(i + 1) % cnt];
-                                if (i == 0) pts.Add(transform.TransformPoint(v1.X, v1.Y));
-                                AppendSegmentWithBulge(v1.X, v1.Y, v2.X, v2.Y, v1.Z, transform, curvePrecision, pts);
-                            }
-                            break;
+                            XYZ v1 = polyEdge.Vertices[i];
+                            XYZ v2 = polyEdge.Vertices[(i + 1) % cnt];
+                            if (i == 0)
+                                AppendHatchPoint(pts, transform.TransformPoint(v1.X, v1.Y));
+                            AppendSegmentWithBulge(v1.X, v1.Y, v2.X, v2.Y, v1.Z, transform, curvePrecision, pts);
                         }
-                        case Hatch.BoundaryPath.Line lineEdge:
-                        {
-                            if (pts.Count == 0) pts.Add(transform.TransformPoint(lineEdge.Start.X, lineEdge.Start.Y));
-                            pts.Add(transform.TransformPoint(lineEdge.End.X, lineEdge.End.Y));
-                            break;
-                        }
-                        case Hatch.BoundaryPath.Arc arcEdge:
-                        {
-                            double sa = arcEdge.CounterClockWise ? arcEdge.StartAngle : -arcEdge.EndAngle;
-                            double ea = arcEdge.CounterClockWise ? arcEdge.EndAngle : -arcEdge.StartAngle;
-                            var arcPts = SampleArcPoints(arcEdge.Center.X, arcEdge.Center.Y, arcEdge.Radius,
-                                sa, ea, transform, curvePrecision);
-                            if (!arcEdge.CounterClockWise)
-                                arcPts.Reverse();
-                            pts.AddRange(arcPts);
-                            break;
-                        }
+                        break;
+                    }
+                    case Hatch.BoundaryPath.Line lineEdge:
+                    {
+                        AppendHatchPoint(pts, transform.TransformPoint(lineEdge.Start.X, lineEdge.Start.Y));
+                        AppendHatchPoint(pts, transform.TransformPoint(lineEdge.End.X, lineEdge.End.Y));
+                        break;
+                    }
+                    case Hatch.BoundaryPath.Arc arcEdge when arcEdge.Radius > 1e-9:
+                    {
+                        double sa = arcEdge.CounterClockWise ? arcEdge.StartAngle : -arcEdge.EndAngle;
+                        double ea = arcEdge.CounterClockWise ? arcEdge.EndAngle : -arcEdge.StartAngle;
+                        var arcPts = SampleArcPoints(arcEdge.Center.X, arcEdge.Center.Y, arcEdge.Radius,
+                            sa, ea, transform, curvePrecision);
+                        if (!arcEdge.CounterClockWise)
+                            arcPts.Reverse();
+                        foreach (var pt in arcPts)
+                            AppendHatchPoint(pts, pt);
+                        break;
+                    }
+                    case Hatch.BoundaryPath.Ellipse ellEdge:
+                    {
+                        var ellPts = SampleHatchEllipseEdge(ellEdge, transform, curvePrecision);
+                        foreach (var pt in ellPts)
+                            AppendHatchPoint(pts, pt);
+                        break;
+                    }
+                    case Hatch.BoundaryPath.Spline splineEdge:
+                    {
+                        var spPts = SampleHatchSplineEdge(splineEdge, transform, curvePrecision);
+                        foreach (var pt in spPts)
+                            AppendHatchPoint(pts, pt);
+                        break;
                     }
                 }
             }
@@ -870,6 +1105,137 @@ public static partial class CadImporter
             // Combine outer boundary + island holes into a single compound evenodd path so islands cut out cleanly
             output.Add(new CadCompoundPathPrimitive(layer, colorHex, fillHex, loops, EvenOddFill: true));
         }
+    }
+
+    private static void AppendHatchPoint(List<(double X, double Y)> pts, (double X, double Y) pt)
+    {
+        if (!double.IsFinite(pt.X) || !double.IsFinite(pt.Y))
+            return;
+        if (pts.Count > 0)
+        {
+            var prev = pts[^1];
+            if (Math.Abs(prev.X - pt.X) < 1e-6 && Math.Abs(prev.Y - pt.Y) < 1e-6)
+                return;
+        }
+        pts.Add(pt);
+    }
+
+    private static List<(double X, double Y)> SampleHatchEllipseEdge(
+        Hatch.BoundaryPath.Ellipse ellEdge, AffineMatrix2D transform, int curvePrecision)
+    {
+        double majX = ellEdge.MajorAxisEndPoint.X;
+        double majY = ellEdge.MajorAxisEndPoint.Y;
+        double a = Math.Sqrt(majX * majX + majY * majY);
+        double b = a * Math.Abs(ellEdge.RadiusRatio);
+        if (a < 1e-9 || b < 1e-9)
+            return [];
+
+        double rot = Math.Atan2(majY, majX);
+        double cosR = Math.Cos(rot);
+        double sinR = Math.Sin(rot);
+
+        double sa = ellEdge.CounterClockWise ? ellEdge.StartAngle : -ellEdge.EndAngle;
+        double ea = ellEdge.CounterClockWise ? ellEdge.EndAngle : -ellEdge.StartAngle;
+        double sweep = ea - sa;
+        while (sweep <= 0) sweep += 2.0 * Math.PI;
+        if (sweep > 2.0 * Math.PI + 1e-6) sweep %= 2.0 * Math.PI;
+
+        int steps = Math.Clamp((int)Math.Ceiling(sweep / (Math.PI / 12.0)), 6, curvePrecision);
+        var pts = new List<(double X, double Y)>(steps + 1);
+        for (int i = 0; i <= steps; i++)
+        {
+            double t = sa + sweep * (i / (double)steps);
+            double lx = a * Math.Cos(t);
+            double ly = b * Math.Sin(t);
+            double wx = ellEdge.Center.X + lx * cosR - ly * sinR;
+            double wy = ellEdge.Center.Y + lx * sinR + ly * cosR;
+            pts.Add(transform.TransformPoint(wx, wy));
+        }
+
+        if (!ellEdge.CounterClockWise)
+            pts.Reverse();
+        return pts;
+    }
+
+    private static List<(double X, double Y)> SampleHatchSplineEdge(
+        Hatch.BoundaryPath.Spline splineEdge, AffineMatrix2D transform, int curvePrecision)
+    {
+        var ctrl = splineEdge.ControlPoints;
+        if (ctrl is null || ctrl.Count < 2)
+        {
+            if (splineEdge.FitPoints is { Count: >= 2 })
+                return splineEdge.FitPoints.Select(p => transform.TransformPoint(p.X, p.Y)).ToList();
+            return [];
+        }
+
+        int n = ctrl.Count;
+        int p = Math.Clamp(splineEdge.Degree, 1, n - 1);
+        var knots = splineEdge.Knots;
+
+        // Evaluate NURBS / B-spline directly via Cox-de Boor (avoids ACadSharp GetPoints emitting (0,0) on hatch splines)
+        if (knots is null || knots.Count != n + p + 1 || knots[n] <= knots[p] + 1e-12)
+            return ctrl.Select(c => transform.TransformPoint(c.X, c.Y)).ToList();
+
+        double uMin = knots[p];
+        double uMax = knots[n];
+        int steps = Math.Clamp(Math.Max(curvePrecision, n * 2), 8, 96);
+        var basis = new double[n + 1];
+        var result = new List<(double X, double Y)>(steps + 1);
+
+        for (int s = 0; s <= steps; s++)
+        {
+            if (s == 0)
+            {
+                result.Add(transform.TransformPoint(ctrl[0].X, ctrl[0].Y));
+                continue;
+            }
+            if (s == steps)
+            {
+                result.Add(transform.TransformPoint(ctrl[n - 1].X, ctrl[n - 1].Y));
+                continue;
+            }
+
+            double u = uMin + (uMax - uMin) * (s / (double)steps);
+            Array.Clear(basis, 0, n + 1);
+
+            for (int i = 0; i < n; i++)
+                basis[i] = (u >= knots[i] && u < knots[i + 1]) ? 1.0 : 0.0;
+
+            for (int k = 1; k <= p; k++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    double left = 0.0;
+                    double denom1 = knots[i + k] - knots[i];
+                    if (denom1 > 1e-12 && basis[i] != 0.0)
+                        left = ((u - knots[i]) / denom1) * basis[i];
+
+                    double right = 0.0;
+                    double denom2 = knots[i + k + 1] - knots[i + 1];
+                    if (denom2 > 1e-12 && basis[i + 1] != 0.0)
+                        right = ((knots[i + k + 1] - u) / denom2) * basis[i + 1];
+
+                    basis[i] = left + right;
+                }
+            }
+
+            double sumX = 0.0, sumY = 0.0, sumW = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                double bVal = basis[i];
+                if (bVal <= 0.0) continue;
+                double w = splineEdge.IsRational && ctrl[i].Z > 1e-9 ? ctrl[i].Z : 1.0;
+                double bw = bVal * w;
+                sumX += ctrl[i].X * bw;
+                sumY += ctrl[i].Y * bw;
+                sumW += bw;
+            }
+
+            if (sumW > 1e-9 && double.IsFinite(sumX) && double.IsFinite(sumY))
+                result.Add(transform.TransformPoint(sumX / sumW, sumY / sumW));
+        }
+
+        return result.Count >= 2 ? result : ctrl.Select(c => transform.TransformPoint(c.X, c.Y)).ToList();
     }
 
     private static bool IsStandardZNormal(XYZ normal)

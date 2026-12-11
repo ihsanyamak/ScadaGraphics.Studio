@@ -13,6 +13,7 @@ using ScadaGraphics.Core.SvgHmi;
 using ScadaGraphics.Core.Themes;
 using ScadaGraphics.Core.Vault;
 using ScadaGraphics.Rendering.Skia;
+using ScadaGraphics.Studio.Controls;
 using ScadaGraphics.Studio.Services;
 
 namespace ScadaGraphics.Studio.ViewModels;
@@ -116,6 +117,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<LintDiagnostic> LintDiagnostics { get; } = [];
     public ObservableCollection<MatrixTileItem> MatrixTiles { get; } = [];
     public ObservableCollection<BindableTargetItem> BindableTargets { get; } = [];
+    private readonly List<CadLayerToggleItem> _allCadLayers = [];
     public ObservableCollection<CadBlockInfo> CadBlocks { get; } = [];
     public ObservableCollection<CadLayerToggleItem> CadLayers { get; } = [];
 
@@ -197,7 +199,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // AutoCAD .DWG / .DXF Importer & Size Optimizer state
     [ObservableProperty] private string _cadLoadedTitle = "No CAD file loaded — drop or open any .dwg / .dxf drawing.";
     [ObservableProperty] private bool _hasLoadedCad;
-    [ObservableProperty] private CadBlockInfo? _selectedCadBlock;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveCadSelection))]
+    private CadBlockInfo? _selectedCadBlock;
+    [ObservableProperty] private CadViewportScene? _cadViewportScene;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCadToolBoxCrop), nameof(IsCadToolPickBlock), nameof(IsCadToolPan))]
+    private CadViewportToolMode _cadToolMode = CadViewportToolMode.BoxCrop;
+    [ObservableProperty] private bool _cadDarkCanvas = true;
+    [ObservableProperty] private bool _cadPreviewIsolatedOutput;
+    [ObservableProperty] private bool _cadHideEmptyLayers = true;
+    [ObservableProperty] private string _cadHideEmptyLabel = "Hide empty layers (0)";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveCadCrop), nameof(HasActiveCadSelection))]
+    private CadWorldBounds? _activeCadCropBounds;
+    [ObservableProperty] private CadCropMode _activeCadCropMode = CadCropMode.WindowInside;
+    [ObservableProperty] private string _cadSelectionBadge = "Full Drawing";
+    [ObservableProperty] private string _cadImportSymbolName = string.Empty;
     [ObservableProperty] private bool _cadFilterNoisyLayers = true;
     [ObservableProperty] private double _cadSimplifyTolerance = 0.5;
     [ObservableProperty] private double _cadMinFeatureSize = 0.35;
@@ -210,6 +228,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _cadStatsHeadline = "Waiting for .dwg / .dxf input...";
     [ObservableProperty] private string _cadStatsDetail = string.Empty;
     [ObservableProperty] private WriteableBitmap? _cadPreviewBitmap;
+
+    public bool IsCadToolBoxCrop => CadToolMode == CadViewportToolMode.BoxCrop;
+    public bool IsCadToolPickBlock => CadToolMode == CadViewportToolMode.PickBlock;
+    public bool IsCadToolPan => CadToolMode == CadViewportToolMode.Pan;
+    public bool HasActiveCadCrop => ActiveCadCropBounds.HasValue;
+    public bool HasActiveCadSelection =>
+        ActiveCadCropBounds.HasValue ||
+        (SelectedCadBlock is not null && !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase));
 
     public MainWindowViewModel()
     {
@@ -322,9 +348,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _suppressCadRefresh = true;
             _loadedCad = CadImporter.Load(filePath);
             HasLoadedCad = true;
+            ActiveCadCropBounds = null;
+            CadPreviewIsolatedOutput = false;
 
             CadDrawingSummary sum = _loadedCad.Summary;
-            CadLoadedTitle = $"{sum.FileName}  ·  {sum.Format} ({sum.CadVersion})  ·  {sum.TotalModelSpaceEntities} entities";
+            CadLoadedTitle = $"{sum.FileName}  ·  {sum.Format} ({sum.CadVersion})  ·  {sum.TotalModelSpaceEntities:N0} entities";
+            CadImportSymbolName = Path.GetFileNameWithoutExtension(sum.FileName);
 
             CadBlocks.Clear();
             foreach (CadBlockInfo b in sum.Blocks)
@@ -344,19 +373,111 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _suppressCadRefresh = false;
         }
 
-        RefreshCadPreview();
-        StatusMessage = $"Loaded CAD drawing '{_loadedCad.Summary.FileName}' — tune RDP tolerance & layers, then click Import to Vault.";
+        RefreshCadAll();
+        int namedBlocks = Math.Max(0, _loadedCad.Summary.Blocks.Count - 1);
+        StatusMessage = $"Loaded '{_loadedCad.Summary.FileName}' ({_loadedCad.Summary.TotalModelSpaceEntities:N0} entities, {namedBlocks} blocks) — scroll to zoom, drag L→R (Inside) or R→L (Crossing) to box-crop, or use Pick Block.";
     }
 
     private void PopulateCadLayersForCurrentBlock()
     {
         if (_loadedCad is null) return;
         IReadOnlyList<CadLayerInfo> layers = CadImporter.GetLayersForBlock(_loadedCad, SelectedCadBlock?.Name);
-        CadLayers.Clear();
+        _allCadLayers.Clear();
         foreach (CadLayerInfo l in layers)
         {
             bool include = (!CadFilterNoisyLayers || !l.IsNoisyByDefault) && l.IsOn && !l.IsFrozen;
-            CadLayers.Add(new CadLayerToggleItem(l, include, RefreshCadPreview));
+            _allCadLayers.Add(new CadLayerToggleItem(l, include, RefreshCadAll));
+        }
+        RebuildVisibleCadLayers();
+    }
+
+    private void RebuildVisibleCadLayers()
+    {
+        int emptyCount = _allCadLayers.Count(l => l.EntityCount == 0);
+        CadHideEmptyLabel = $"Hide empty layers ({emptyCount})";
+        CadLayers.Clear();
+        foreach (CadLayerToggleItem item in _allCadLayers)
+        {
+            if (!CadHideEmptyLayers || item.EntityCount > 0)
+                CadLayers.Add(item);
+        }
+    }
+
+    [RelayCommand] private void SetCadToolBoxCrop() => CadToolMode = CadViewportToolMode.BoxCrop;
+    [RelayCommand] private void SetCadToolPickBlock() => CadToolMode = CadViewportToolMode.PickBlock;
+    [RelayCommand] private void SetCadToolPan() => CadToolMode = CadViewportToolMode.Pan;
+
+    [RelayCommand]
+    private void ResetCadSelection()
+    {
+        if (_loadedCad is null) return;
+        _suppressCadRefresh = true;
+        ActiveCadCropBounds = null;
+        CadPreviewIsolatedOutput = false;
+        CadBlockInfo? modelSpace = CadBlocks.FirstOrDefault(b =>
+            b.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase));
+        if (modelSpace is not null && !ReferenceEquals(SelectedCadBlock, modelSpace))
+        {
+            SelectedCadBlock = modelSpace;
+            PopulateCadLayersForCurrentBlock();
+        }
+        CadImportSymbolName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+        _suppressCadRefresh = false;
+        RefreshCadAll();
+        StatusMessage = "Reset CAD selection to full drawing.";
+    }
+
+    public void ApplyCadCrop(CadWorldBounds bounds, CadCropMode mode)
+    {
+        if (_loadedCad is null) return;
+        ActiveCadCropBounds = bounds.Normalized();
+        ActiveCadCropMode = mode;
+
+        string fileBase = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+        if (string.IsNullOrWhiteSpace(CadImportSymbolName) ||
+            CadImportSymbolName.Equals(fileBase, StringComparison.OrdinalIgnoreCase))
+        {
+            CadImportSymbolName = $"{fileBase}_Equipment";
+        }
+
+        RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+        string modeText = mode == CadCropMode.WindowInside ? "Window (Inside)" : "Crossing";
+        if (_lastCadResult is not null)
+        {
+            CadImportStats st = _lastCadResult.Stats;
+            StatusMessage = st.OutputElementCount > 0
+                ? $"Cropped [{modeText}]: {st.RawEntityCount:N0} entities -> {st.OutputElementCount:N0} SVG elements ({st.OutputBytes / 1024.0:0.1} KB). Toggle 'Preview Final SVG' or click 'Import Selection to Vault'."
+                : $"Crop [{modeText}] captured 0 entities — drag Right→Left (Crossing) or widen the box around the equipment.";
+        }
+    }
+
+    public void SelectPickedCadBlock(CadBlockInstanceBox block)
+    {
+        if (_loadedCad is null) return;
+
+        CadBlockInfo? namedBlock = CadBlocks.FirstOrDefault(b =>
+            !b.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase) &&
+            b.Name.Equals(block.BlockName, StringComparison.OrdinalIgnoreCase));
+
+        if (namedBlock is not null)
+        {
+            _suppressCadRefresh = true;
+            ActiveCadCropBounds = null;
+            SelectedCadBlock = namedBlock;
+            PopulateCadLayersForCurrentBlock();
+            CadImportSymbolName = SanitizeCadSymbolName(namedBlock.Name);
+            _suppressCadRefresh = false;
+            RefreshCadAll();
+            StatusMessage = $"Picked AutoCAD block '{namedBlock.Name}' ({namedBlock.EntityCount:N0} entities) — isolated cleanly without external process lines.";
+        }
+        else
+        {
+            double pad = Math.Max(block.Bounds.Width, block.Bounds.Height) * 0.015;
+            ActiveCadCropBounds = block.Bounds.Inflate(Math.Max(1e-3, pad));
+            ActiveCadCropMode = CadCropMode.WindowInside;
+            CadImportSymbolName = SanitizeCadSymbolName(block.BlockName);
+            RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+            StatusMessage = $"Isolated block instance '{block.BlockName}' via Window (Inside) crop.";
         }
     }
 
@@ -364,20 +485,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void SelectCleanCadLayers()
     {
         _suppressCadRefresh = true;
-        foreach (CadLayerToggleItem item in CadLayers)
+        foreach (CadLayerToggleItem item in _allCadLayers)
             item.IsIncluded = !item.Info.IsNoisyByDefault && item.Info.IsOn && !item.Info.IsFrozen;
         _suppressCadRefresh = false;
-        RefreshCadPreview();
+        RefreshCadAll();
     }
 
     [RelayCommand]
     private void SelectAllCadLayers()
     {
         _suppressCadRefresh = true;
-        foreach (CadLayerToggleItem item in CadLayers)
+        foreach (CadLayerToggleItem item in _allCadLayers)
             item.IsIncluded = true;
         _suppressCadRefresh = false;
-        RefreshCadPreview();
+        RefreshCadAll();
     }
 
     [RelayCommand]
@@ -388,14 +509,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StatusMessage = "Load a .dwg or .dxf file first.";
             return;
         }
+        if (_lastCadResult.Stats.OutputElementCount == 0)
+        {
+            StatusMessage = "Current CAD crop/selection contains 0 geometry elements. Widen the box or try Right→Left (Crossing) drag.";
+            return;
+        }
 
         try
         {
-            string baseName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
-            if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
-                !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            string baseName = SanitizeCadSymbolName(CadImportSymbolName);
+            if (string.IsNullOrWhiteSpace(baseName))
             {
-                baseName = $"{baseName}-{SelectedCadBlock.Name}";
+                baseName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+                if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
+                    !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    baseName = $"{baseName}-{SelectedCadBlock.Name}";
+                }
+                else if (ActiveCadCropBounds.HasValue)
+                {
+                    baseName = $"{baseName}-Crop";
+                }
             }
 
             string finalXml = _lastCadResult.SvgXml;
@@ -442,13 +576,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             CadImportStats st = _lastCadResult.Stats;
             string deltaStr = FormatDeltaPercent(st.SizeReductionPercent);
+            string cropNote = ActiveCadCropBounds.HasValue ? $" [{ActiveCadCropMode} crop]" : string.Empty;
+            var tags = new List<string> { "cad", _loadedCad.Summary.Format.ToLowerInvariant() };
+            if (ActiveCadCropBounds.HasValue)
+                tags.Add("cropped");
+
             var (entry, _) = SymbolVaultService.ImportXmlContent(
                 _vault,
                 finalXml,
                 baseName,
                 category: "CAD",
-                description: $"CAD import from {_loadedCad.Summary.FileName} [{st.SourceBlockName}]: {st.RawEntityCount} entities -> {st.OutputElementCount} SVG elements ({st.OutputBytes / 1024.0:0.1} KB, {deltaStr}).",
-                tags: ["cad", _loadedCad.Summary.Format.ToLowerInvariant()],
+                description: $"CAD import from {_loadedCad.Summary.FileName} [{st.SourceBlockName}]{cropNote}: {st.RawEntityCount} entities -> {st.OutputElementCount} SVG elements ({st.OutputBytes / 1024.0:0.1} KB, {deltaStr}).",
+                tags: tags,
                 sourceKind: VaultSymbolSourceKind.ImportedCad,
                 autoSanitize: !bound,
                 wrapAsWidget: true);
@@ -464,49 +603,117 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private void RefreshCadPreview()
+    private CadImportOptions BuildCadImportOptions(bool includeCrop)
+    {
+        var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (CadLayerToggleItem l in _allCadLayers)
+        {
+            if (l.IsIncluded)
+                included.Add(l.Name);
+        }
+
+        return new CadImportOptions
+        {
+            BlockName = SelectedCadBlock?.Name,
+            IncludedLayers = _allCadLayers.Count > 0 ? included : null,
+            FilterNoisyLayers = CadFilterNoisyLayers,
+            SkipHiddenLayers = false,
+            SimplifyTolerance = CadSimplifyTolerance,
+            MinFeatureSize = CadMinFeatureSize,
+            DecimalPlaces = CadDecimalPlaces,
+            MergePathsByStyle = CadMergePaths,
+            AutoRemapAciWhite = CadRemapWhiteLines,
+            IncludeText = CadIncludeText,
+            IncludeHatches = CadIncludeHatches,
+            CropBounds = includeCrop ? ActiveCadCropBounds : null,
+            CropMode = ActiveCadCropMode
+        };
+    }
+
+    private void RefreshCadAll()
     {
         if (_suppressCadRefresh || _loadedCad is null)
             return;
 
         try
         {
-            var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (CadLayerToggleItem l in CadLayers)
-            {
-                if (l.IsIncluded)
-                    included.Add(l.Name);
-            }
-
-            var opts = new CadImportOptions
-            {
-                BlockName = SelectedCadBlock?.Name,
-                IncludedLayers = CadLayers.Count > 0 ? included : null,
-                FilterNoisyLayers = CadFilterNoisyLayers,
-                SkipHiddenLayers = false,
-                SimplifyTolerance = CadSimplifyTolerance,
-                MinFeatureSize = CadMinFeatureSize,
-                DecimalPlaces = CadDecimalPlaces,
-                MergePathsByStyle = CadMergePaths,
-                AutoRemapAciWhite = CadRemapWhiteLines,
-                IncludeText = CadIncludeText,
-                IncludeHatches = CadIncludeHatches
-            };
-
-            _lastCadResult = CadImporter.Import(_loadedCad, opts);
-            CadImportStats s = _lastCadResult.Stats;
-
-            CadStatsHeadline = $"{s.OutputBytes / 1024.0:0.1} KB  ({FormatDeltaPercent(s.SizeReductionPercent)} vs ~{s.RawEstimatedSvgBytes / 1024.0:0.1} KB raw)  ·  {s.OptimizedVertexCount:N0} verts ({FormatDeltaPercent(s.VertexReductionPercent)})";
-            CadStatsDetail = $"Raw: {s.RawEntityCount:N0} entities ({s.RawVertexCount:N0} verts)  →  Output: {s.OutputElementCount:N0} SVG elements across {s.IncludedLayers.Count} layer(s)  ·  ViewBox: {s.ViewBoxWidth:0.#}×{s.ViewBoxHeight:0.#}";
-
-            HmiColor bg = HmiColor.TryParse(CanvasBgHex, out HmiColor c) ? c : HmiColor.FromRgb(214, 220, 226);
-            var (bgra, w, h) = _renderer.RenderBgra(_lastCadResult.SvgXml, 384, 384, bg);
-            CadPreviewBitmap = BitmapHelper.FromBgra8888(bgra, w, h);
+            CadImportOptions sceneOpts = BuildCadImportOptions(includeCrop: false);
+            CadViewportScene = CadImporter.BuildViewportScene(_loadedCad, sceneOpts);
+            RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
         }
         catch (Exception ex)
         {
-            CadStatsHeadline = $"CAD preview error: {ex.Message}";
+            CadStatsHeadline = $"CAD viewport error: {ex.Message}";
         }
+    }
+
+    private void RefreshCadOptimization(bool renderBitmapIfIsolated)
+    {
+        if (_suppressCadRefresh || _loadedCad is null)
+            return;
+
+        try
+        {
+            UpdateCadSelectionBadge();
+            CadImportOptions opts = BuildCadImportOptions(includeCrop: true);
+            _lastCadResult = CadImporter.Import(_loadedCad, opts);
+            CadImportStats s = _lastCadResult.Stats;
+
+            if (s.OutputElementCount == 0 && ActiveCadCropBounds.HasValue)
+            {
+                CadStatsHeadline = "0 elements captured in current crop box";
+                CadStatsDetail = "Tip: Drag Right→Left (green Crossing box) to include lines touching the border, or widen your selection.";
+            }
+            else
+            {
+                CadStatsHeadline = $"{s.OutputBytes / 1024.0:0.1} KB  ({FormatDeltaPercent(s.SizeReductionPercent)} vs ~{s.RawEstimatedSvgBytes / 1024.0:0.1} KB raw)  ·  {s.OptimizedVertexCount:N0} verts ({FormatDeltaPercent(s.VertexReductionPercent)})";
+                CadStatsDetail = $"Selection: {s.RawEntityCount:N0} entities ({s.RawVertexCount:N0} verts)  →  Output: {s.OutputElementCount:N0} SVG elements across {s.IncludedLayers.Count} layer(s)  ·  ViewBox: {s.ViewBoxWidth:0.#}×{s.ViewBoxHeight:0.#}";
+            }
+
+            if (renderBitmapIfIsolated)
+            {
+                HmiColor bg = HmiColor.TryParse(CanvasBgHex, out HmiColor c) ? c : HmiColor.FromRgb(214, 220, 226);
+                var (bgra, w, h) = _renderer.RenderBgra(_lastCadResult.SvgXml, 768, 768, bg);
+                CadPreviewBitmap = BitmapHelper.FromBgra8888(bgra, w, h);
+            }
+        }
+        catch (Exception ex)
+        {
+            CadStatsHeadline = $"CAD optimization error: {ex.Message}";
+        }
+    }
+
+    private void UpdateCadSelectionBadge()
+    {
+        if (_loadedCad is null)
+        {
+            CadSelectionBadge = "No CAD Loaded";
+            return;
+        }
+
+        if (ActiveCadCropBounds.HasValue)
+        {
+            CadWorldBounds b = ActiveCadCropBounds.Value.Normalized();
+            string m = ActiveCadCropMode == CadCropMode.WindowInside ? "Window (Inside)" : "Crossing";
+            CadSelectionBadge = $"Crop: {m}  ·  {b.Width:0.#}×{b.Height:0.#}";
+        }
+        else if (SelectedCadBlock is not null &&
+                 !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+        {
+            CadSelectionBadge = $"Block: {SelectedCadBlock.Name} ({SelectedCadBlock.EntityCount:N0})";
+        }
+        else
+        {
+            CadSelectionBadge = $"Full Drawing ({_loadedCad.Summary.TotalModelSpaceEntities:N0})";
+        }
+    }
+
+    private static string SanitizeCadSymbolName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new string(raw.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
+        return cleaned.Trim('_', '.', ' ');
     }
 
     [RelayCommand]
@@ -926,8 +1133,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (Color.TryParse(value.CanvasBackground, out Color c))
             CanvasBackgroundBrush = new SolidColorBrush(c);
         ReloadSelectedSymbol();
-        if (_loadedCad is not null)
-            RefreshCadPreview();
+        if (_loadedCad is not null && CadPreviewIsolatedOutput)
+            RefreshCadOptimization(renderBitmapIfIsolated: true);
     }
 
     partial void OnSelectedDtdVersionChanged(SvgHmiDtdVersion value) => ReloadSelectedSymbol();
@@ -946,31 +1153,42 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_suppressCadRefresh || _loadedCad is null)
             return;
         _suppressCadRefresh = true;
+        ActiveCadCropBounds = null;
         PopulateCadLayersForCurrentBlock();
+        if (value is not null && !value.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            CadImportSymbolName = SanitizeCadSymbolName(value.Name);
+        else
+            CadImportSymbolName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
         _suppressCadRefresh = false;
-        RefreshCadPreview();
+        RefreshCadAll();
+    }
+    partial void OnCadHideEmptyLayersChanged(bool value) => RebuildVisibleCadLayers();
+    partial void OnCadPreviewIsolatedOutputChanged(bool value)
+    {
+        if (value && _loadedCad is not null)
+            RefreshCadOptimization(renderBitmapIfIsolated: true);
     }
     partial void OnCadFilterNoisyLayersChanged(bool value)
     {
-        if (!_suppressCadRefresh && CadLayers.Count > 0)
+        if (!_suppressCadRefresh && _allCadLayers.Count > 0)
         {
             _suppressCadRefresh = true;
-            foreach (CadLayerToggleItem l in CadLayers)
+            foreach (CadLayerToggleItem l in _allCadLayers)
             {
                 if (l.Info.IsNoisyByDefault)
                     l.IsIncluded = !value;
             }
             _suppressCadRefresh = false;
         }
-        RefreshCadPreview();
+        RefreshCadAll();
     }
-    partial void OnCadSimplifyToleranceChanged(double value) => RefreshCadPreview();
-    partial void OnCadMinFeatureSizeChanged(double value) => RefreshCadPreview();
-    partial void OnCadDecimalPlacesChanged(int value) => RefreshCadPreview();
-    partial void OnCadMergePathsChanged(bool value) => RefreshCadPreview();
-    partial void OnCadRemapWhiteLinesChanged(bool value) => RefreshCadPreview();
-    partial void OnCadIncludeTextChanged(bool value) => RefreshCadPreview();
-    partial void OnCadIncludeHatchesChanged(bool value) => RefreshCadPreview();
+    partial void OnCadSimplifyToleranceChanged(double value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadMinFeatureSizeChanged(double value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadDecimalPlacesChanged(int value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadMergePathsChanged(bool value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadRemapWhiteLinesChanged(bool value) => RefreshCadOptimization(renderBitmapIfIsolated: CadPreviewIsolatedOutput);
+    partial void OnCadIncludeTextChanged(bool value) => RefreshCadAll();
+    partial void OnCadIncludeHatchesChanged(bool value) => RefreshCadAll();
 
     partial void OnSelectedCenterTabIndexChanged(int value)
     {

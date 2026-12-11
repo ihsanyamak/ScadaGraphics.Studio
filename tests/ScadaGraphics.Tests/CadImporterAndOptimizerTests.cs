@@ -468,4 +468,141 @@ public sealed class CadImporterAndOptimizerTests : IDisposable
         IReadOnlyList<CadLayerInfo> blockLayers = CadImporter.GetLayersForBlock(loadedAtt, "TAGGED_PUMP");
         Assert.Contains(blockLayers, l => l.Name == "BLK_ONLY_LAYER" && l.EntityCount == 1);
     }
+
+    [Fact]
+    public void CadImporter_BoxCropWindowVsCrossing_AndViewportSceneHitTestBlock_IsolateEquipmentCleanly()
+    {
+        // Build a synthetic two-machine factory flowsheet with:
+        //  - Giant outer plant frame INSERT ("PLANT_FRAME") spanning (-200,-200)..(600,300)
+        //  - Machine A ("MILL_UNIT_A") inserted at (50, 50) spanning (30,30)..(70,70)
+        //  - Machine B ("SILO_UNIT_B") inserted at (350, 50) spanning (330,30)..(370,70)
+        //  - Long external process pipe running from Machine A (70,50) to Machine B (330,50)
+        //  - Local text tag "M-101" inside Machine A and "S-202" inside Machine B
+        var doc = new CadDocument(ACadVersion.AC1027);
+        var equipLayer = new Layer("EQUIPMENT") { Color = new Color(255, 255, 255) };
+        var pipeLayer = new Layer("PROCESS_PIPE") { Color = Color.Cyan };
+        var frameLayer = new Layer("PLANT_OUTLINE") { Color = Color.DarkGray };
+        doc.Layers.Add(equipLayer);
+        doc.Layers.Add(pipeLayer);
+        doc.Layers.Add(frameLayer);
+
+        var frameBlk = new BlockRecord("PLANT_FRAME");
+        var framePoly = new LwPolyline { Layer = frameLayer, IsClosed = true };
+        framePoly.Vertices.Add(new LwPolyline.Vertex(new XY(-200, -200)));
+        framePoly.Vertices.Add(new LwPolyline.Vertex(new XY(600, -200)));
+        framePoly.Vertices.Add(new LwPolyline.Vertex(new XY(600, 300)));
+        framePoly.Vertices.Add(new LwPolyline.Vertex(new XY(-200, 300)));
+        frameBlk.Entities.Add(framePoly);
+        doc.BlockRecords.Add(frameBlk);
+
+        var millBlk = new BlockRecord("MILL_UNIT_A");
+        var millBody = new LwPolyline { Layer = equipLayer, IsClosed = true };
+        millBody.Vertices.Add(new LwPolyline.Vertex(new XY(-20, -20)));
+        millBody.Vertices.Add(new LwPolyline.Vertex(new XY(20, -20)));
+        millBody.Vertices.Add(new LwPolyline.Vertex(new XY(20, 20)));
+        millBody.Vertices.Add(new LwPolyline.Vertex(new XY(-20, 20)));
+        millBlk.Entities.Add(millBody);
+        millBlk.Entities.Add(new Circle { Layer = equipLayer, Center = new XYZ(0, 0, 0), Radius = 10 });
+        doc.BlockRecords.Add(millBlk);
+
+        var siloBlk = new BlockRecord("SILO_UNIT_B");
+        siloBlk.Entities.Add(new Circle { Layer = equipLayer, Center = new XYZ(0, 0, 0), Radius = 20 });
+        doc.BlockRecords.Add(siloBlk);
+
+        doc.Entities.Add(new Insert(frameBlk) { Layer = frameLayer, InsertPoint = new XYZ(0, 0, 0) });
+        doc.Entities.Add(new Insert(millBlk) { Layer = equipLayer, InsertPoint = new XYZ(50, 50, 0) });
+        doc.Entities.Add(new Insert(siloBlk) { Layer = equipLayer, InsertPoint = new XYZ(350, 50, 0) });
+        doc.Entities.Add(new Line(new XYZ(70, 50, 0), new XYZ(330, 50, 0)) { Layer = pipeLayer });
+        doc.Entities.Add(new TextEntity { Layer = equipLayer, Value = "M-101", InsertPoint = new XYZ(50, 50, 0), Height = 5 });
+        doc.Entities.Add(new TextEntity { Layer = equipLayer, Value = "S-202", InsertPoint = new XYZ(350, 50, 0), Height = 5 });
+
+        CadLoadedDocument loaded = CadImporter.FromDocument(doc);
+
+        // 1. BuildViewportScene & HitTestBlock: clicking inside Machine A (50,50) must select MILL_UNIT_A,
+        //    NOT the giant enclosing PLANT_FRAME!
+        CadViewportScene scene = CadImporter.BuildViewportScene(loaded);
+        Assert.True(scene.WorldBounds.IsValid);
+        Assert.True(scene.BlockInstances.Count >= 3);
+
+        CadBlockInstanceBox? hitA = scene.HitTestBlock(50, 50);
+        Assert.NotNull(hitA);
+        Assert.Equal("MILL_UNIT_A", hitA!.BlockName);
+
+        CadBlockInstanceBox? hitB = scene.HitTestBlock(350, 50);
+        Assert.NotNull(hitB);
+        Assert.Equal("SILO_UNIT_B", hitB!.BlockName);
+
+        // Clicking far outside both machines but inside PLANT_FRAME returns PLANT_FRAME
+        CadBlockInstanceBox? hitFrame = scene.HitTestBlock(-150, -150);
+        Assert.NotNull(hitFrame);
+        Assert.Equal("PLANT_FRAME", hitFrame!.BlockName);
+
+        // 2. WindowInside box crop around Machine A (20,20)..(80,80):
+        //    Must keep Machine A + "M-101", and EXCLUDE the long external pipe (70..330), PLANT_FRAME, and Machine B!
+        var cropA = new CadWorldBounds(20, 20, 80, 80);
+        CadImportResult winRes = CadImporter.Import(loaded, new CadImportOptions
+        {
+            CropBounds = cropA,
+            CropMode = CadCropMode.WindowInside,
+            MergePathsByStyle = false
+        });
+        Assert.Contains("layer-equipment", winRes.SvgXml);
+        Assert.Contains(">M-101<", winRes.SvgXml);
+        Assert.DoesNotContain("layer-process_pipe", winRes.SvgXml);
+        Assert.DoesNotContain("layer-plant_outline", winRes.SvgXml);
+        Assert.DoesNotContain(">S-202<", winRes.SvgXml);
+
+        // 3. Crossing box crop with the EXACT same rectangle (20,20)..(80,80):
+        //    Must INCLUDE the touching external process pipe (starts at x=70) AND Machine A, while still excluding Machine B!
+        CadImportResult crossRes = CadImporter.Import(loaded, new CadImportOptions
+        {
+            CropBounds = cropA,
+            CropMode = CadCropMode.Crossing,
+            MergePathsByStyle = false
+        });
+        Assert.Contains("layer-equipment", crossRes.SvgXml);
+        Assert.Contains("layer-process_pipe", crossRes.SvgXml);
+        Assert.Contains(">M-101<", crossRes.SvgXml);
+        Assert.DoesNotContain(">S-202<", crossRes.SvgXml);
+
+        // 4. Cropped telemetry measures the cropped selection (not full drawing), and reversed drag coords match identically
+        Assert.True(winRes.Stats.RawEntityCount < crossRes.Stats.RawEntityCount);
+        CadImportResult revRes = CadImporter.Import(loaded, new CadImportOptions
+        {
+            CropBounds = new CadWorldBounds(80, 80, 20, 20),
+            CropMode = CadCropMode.WindowInside,
+            MergePathsByStyle = false
+        });
+        Assert.Equal(winRes.Stats.OutputElementCount, revRes.Stats.OutputElementCount);
+        Assert.Equal(winRes.Stats.RawEntityCount, revRes.Stats.RawEntityCount);
+    }
+
+    [Fact]
+    public void CadImporter_HatchSplineBoundaryEdge_EvaluatesCoxDeBoorWithoutOriginArtifacts()
+    {
+        // Regression test: Hatch boundary paths with cubic B-spline edges far from (0,0) must NEVER emit (0,0) rays
+        var doc = new CadDocument(ACadVersion.AC1027);
+        var hatch = new Hatch { IsSolid = true };
+        var bp = new Hatch.BoundaryPath();
+
+        var sp = new Hatch.BoundaryPath.Spline { Degree = 3, IsRational = false };
+        sp.ControlPoints.AddRange(
+        [
+            new XYZ(25000, 5000, 1),
+            new XYZ(25040, 5080, 1),
+            new XYZ(25080, 5080, 1),
+            new XYZ(25120, 5000, 1)
+        ]);
+        sp.Knots.AddRange([0, 0, 0, 0, 1, 1, 1, 1]);
+        bp.Edges.Add(sp);
+        bp.Edges.Add(new Hatch.BoundaryPath.Line { Start = new XY(25120, 5000), End = new XY(25000, 5000) });
+        hatch.Paths.Add(bp);
+        doc.Entities.Add(hatch);
+
+        CadViewportScene scene = CadImporter.BuildViewportScene(CadImporter.FromDocument(doc));
+        Assert.Single(scene.Polylines);
+        Assert.True(scene.WorldBounds.MinX >= 24999.0, $"Expected spline hatch MinX >= 24999, got {scene.WorldBounds.MinX}");
+        Assert.True(scene.WorldBounds.MinY >= 4999.0, $"Expected spline hatch MinY >= 4999, got {scene.WorldBounds.MinY}");
+        Assert.True(scene.WorldBounds.MaxX <= 25121.0, $"Expected spline hatch MaxX <= 25121, got {scene.WorldBounds.MaxX}");
+    }
 }

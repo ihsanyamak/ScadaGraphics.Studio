@@ -5,6 +5,7 @@
         xmlns:svg="using:ScadaGraphics.Core.SvgHmi"
         xmlns:themes="using:ScadaGraphics.Core.Themes"
         xmlns:cad="using:ScadaGraphics.Cad"
+        xmlns:controls="using:ScadaGraphics.Studio.Controls"
         x:Class="ScadaGraphics.Studio.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="ScadaGraphics.Studio — Multi-SCADA Vector Generator, .svghmi Simulator &amp; Symbol Vault"
@@ -233,19 +234,19 @@
             </DockPanel>
           </TabItem>
 
-          <!-- TAB 3: AutoCAD .DWG / .DXF Importer & SCADA Size Optimizer -->
+          <!-- TAB 3: AutoCAD .DWG / .DXF Importer, Interactive Vector Viewport & Size Optimizer -->
           <TabItem Header="CAD Import (.dwg/.dxf)">
             <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="0,8,0,0">
               <!-- CAD Header & Block Picker -->
-              <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+              <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,0,0,6">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
                   <Button Grid.Column="0" Classes="accent" Content="Open .dwg / .dxf" Click="OnOpenCadClick" Margin="0,0,10,0" />
                   <TextBlock Grid.Column="1" Text="{Binding CadLoadedTitle}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="2" Text="Block:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="10,0,6,0" />
-                  <ComboBox Grid.Column="3" Width="180" ItemsSource="{Binding CadBlocks}" SelectedItem="{Binding SelectedCadBlock}">
+                  <ComboBox Grid.Column="3" Width="210" ItemsSource="{Binding CadBlocks}" SelectedItem="{Binding SelectedCadBlock}">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="cad:CadBlockInfo">
-                        <TextBlock Text="{Binding Name}" />
+                        <TextBlock Text="{Binding DisplayLabel}" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
@@ -253,27 +254,43 @@
               </Border>
 
               <!-- Live Size Reduction Telemetry Banner -->
-              <Border Grid.Row="1" Background="#111C2A" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,0,0,8">
-                <StackPanel Spacing="2">
-                  <TextBlock Text="{Binding CadStatsHeadline}" FontSize="12.5" FontWeight="Bold" Foreground="#34D399" />
-                  <TextBlock Text="{Binding CadStatsDetail}" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
-                </StackPanel>
+              <Border Grid.Row="1" Background="#111C2A" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                  <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock Text="{Binding CadStatsHeadline}" FontSize="12" FontWeight="Bold" Foreground="#34D399" />
+                    <TextBlock Text="{Binding CadStatsDetail}" FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Border Grid.Column="1" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="4" Padding="8,3" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding CadSelectionBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#7DD3FC" />
+                  </Border>
+                </Grid>
               </Border>
 
-              <!-- Split: Left Layers & Optimizer Sliders | Right Live CAD Preview -->
-              <Grid Grid.Row="2" ColumnDefinitions="265,10,*">
+              <!-- Split: Left Layers & Optimizer Sliders | Right Interactive HiDPI CAD Vector Viewport -->
+              <Grid Grid.Row="2" ColumnDefinitions="240,8,*">
                 <Border Grid.Column="0" Background="#131A24" BorderBrush="#243041" BorderThickness="1" CornerRadius="6" Padding="8">
                   <Grid RowDefinitions="Auto,*,Auto">
-                    <StackPanel Grid.Row="0" Spacing="5" Margin="0,0,0,6">
+                    <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,6">
                       <Grid ColumnDefinitions="*,Auto,Auto">
                         <TextBlock Grid.Column="0" Classes="section-title" Text="CAD LAYERS" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Classes="chip" Content="Clean" Command="{Binding SelectCleanCadLayersCommand}" Margin="0,0,4,0" />
                         <Button Grid.Column="2" Classes="chip" Content="All" Command="{Binding SelectAllCadLayersCommand}" />
                       </Grid>
-                      <CheckBox Content="Auto-filter noisy layers (DIM/BORDER/DEFPOINTS)" IsChecked="{Binding CadFilterNoisyLayers}" FontSize="10.5" />
+                      <CheckBox IsChecked="{Binding CadFilterNoisyLayers}" FontSize="10.5">
+                        <TextBlock Text="Auto-filter noisy (DIM/BORDER/DEFPOINTS)" />
+                      </CheckBox>
+                      <CheckBox IsChecked="{Binding CadHideEmptyLayers}" FontSize="10.5">
+                        <TextBlock Text="{Binding CadHideEmptyLabel}" />
+                      </CheckBox>
                     </StackPanel>
 
                     <ListBox Grid.Row="1" MinHeight="72" ItemsSource="{Binding CadLayers}" Background="#0D1219" BorderBrush="#243041" BorderThickness="1" CornerRadius="4">
+                      <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                          <Setter Property="Padding" Value="6,2" />
+                          <Setter Property="MinHeight" Value="24" />
+                        </Style>
+                      </ListBox.Styles>
                       <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:CadLayerToggleItem">
                           <Grid ColumnDefinitions="Auto,10,*,Auto,Auto" Margin="0,1">
@@ -288,7 +305,7 @@
                     </ListBox>
 
                     <!-- Size Optimizer Controls -->
-                    <ScrollViewer Grid.Row="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+                    <ScrollViewer Grid.Row="2" MaxHeight="225" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0" Margin="0,8,0,0">
                       <StackPanel Spacing="5">
                         <TextBlock Classes="section-title" Text="SIZE OPTIMIZER (RDP + CULLING)" />
                         <Grid ColumnDefinitions="*,Auto">
@@ -319,24 +336,63 @@
                   </Grid>
                 </Border>
 
-                <!-- Live CAD Preview Canvas -->
-                <Border Grid.Column="2" Background="{Binding CanvasBackgroundBrush}" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
-                  <Image Source="{Binding CadPreviewBitmap}" Stretch="Uniform" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+                <!-- Right: Interactive Vector CAD Viewport Toolbar + Sharp HiDPI Canvas / Isolated SVG Preview -->
+                <Grid Grid.Column="2" RowDefinitions="Auto,*">
+                  <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,6">
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button Classes="chip" Classes.accent="{Binding IsCadToolBoxCrop}" Content="Box Crop" Command="{Binding SetCadToolBoxCropCommand}" Margin="0,0,4,2" ToolTip.Tip="Drag Left→Right for Window (Inside only, skips external pipes) or Right→Left for Crossing" />
+                      <Button Classes="chip" Classes.accent="{Binding IsCadToolPickBlock}" Content="Pick Block" Command="{Binding SetCadToolPickBlockCommand}" Margin="0,0,4,2" ToolTip.Tip="Hover and click an AutoCAD block directly on the drawing to isolate it" />
+                      <Button Classes="chip" Classes.accent="{Binding IsCadToolPan}" Content="Pan" Command="{Binding SetCadToolPanCommand}" Margin="0,0,10,2" ToolTip.Tip="Drag with left button to pan (Right/Middle-drag always pans in any mode)" />
+
+                      <Button Classes="chip" Content="Zoom +" Click="OnCadZoomInClick" Margin="0,0,3,2" />
+                      <Button Classes="chip" Content="Zoom -" Click="OnCadZoomOutClick" Margin="0,0,3,2" />
+                      <Button Classes="chip" Content="Fit View" Click="OnCadFitViewClick" Margin="0,0,3,2" />
+                      <Button Classes="chip" Content="Zoom Crop" Click="OnCadZoomToCropClick" IsEnabled="{Binding HasActiveCadCrop}" Margin="0,0,4,2" />
+                      <Button Classes="chip" Content="Reset Selection" Command="{Binding ResetCadSelectionCommand}" IsEnabled="{Binding HasActiveCadSelection}" Margin="0,0,10,2" />
+
+                      <CheckBox IsChecked="{Binding CadDarkCanvas}" FontSize="11" Margin="0,0,10,2">
+                        <TextBlock Text="Dark CAD" />
+                      </CheckBox>
+                      <CheckBox IsChecked="{Binding CadPreviewIsolatedOutput}" IsEnabled="{Binding HasLoadedCad}" FontSize="11" Margin="0,0,0,2">
+                        <TextBlock Text="Preview Final SVG" />
+                      </CheckBox>
+                    </WrapPanel>
+                  </Border>
+
+                  <Border Grid.Row="1" Background="{Binding CanvasBackgroundBrush}" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                    <Grid>
+                      <controls:CadViewportControl x:Name="CadViewport"
+                                                   Scene="{Binding CadViewportScene}"
+                                                   ToolMode="{Binding CadToolMode}"
+                                                   DarkCanvas="{Binding CadDarkCanvas}"
+                                                   ActiveCropBounds="{Binding ActiveCadCropBounds}"
+                                                   ActiveCropMode="{Binding ActiveCadCropMode}"
+                                                   IsVisible="{Binding !CadPreviewIsolatedOutput}" />
+                      <Image Source="{Binding CadPreviewBitmap}"
+                             Stretch="Uniform"
+                             Margin="14"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center"
+                             IsVisible="{Binding CadPreviewIsolatedOutput}" />
+                    </Grid>
+                  </Border>
+                </Grid>
               </Grid>
 
-              <!-- 1-Click Import to Vault Footer -->
-              <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,8,0,0">
-                <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
-                  <TextBlock Grid.Column="0" Text="Auto-Bind on Import:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,8,0" />
-                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding CadAutoBindOptions}" SelectedItem="{Binding SelectedCadAutoBind}" Margin="0,0,10,0">
+              <!-- 1-Click Import Selection to Vault Footer -->
+              <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,6,0,0">
+                <Grid ColumnDefinitions="Auto,175,Auto,*,Auto" VerticalAlignment="Center">
+                  <TextBlock Grid.Column="0" Text="Symbol Name:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                  <TextBox Grid.Column="1" Text="{Binding CadImportSymbolName}" PlaceholderText="e.g. Plansifter_01" FontSize="11.5" Margin="0,0,10,0" />
+                  <TextBlock Grid.Column="2" Text="Auto-Bind:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
+                  <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding CadAutoBindOptions}" SelectedItem="{Binding SelectedCadAutoBind}" Margin="0,0,10,0">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="vm:CadAutoBindOption">
                         <TextBlock Text="{Binding Label}" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="2" Classes="accent" Content="Import Optimized to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
+                  <Button Grid.Column="4" Classes="accent" Content="Import Selection to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
                 </Grid>
               </Border>
             </Grid>

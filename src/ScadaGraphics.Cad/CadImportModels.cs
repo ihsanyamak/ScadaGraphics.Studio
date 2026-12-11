@@ -2,12 +2,183 @@ using ACadSharp;
 
 namespace ScadaGraphics.Cad;
 
+public enum CadCropMode
+{
+    /// <summary>
+    /// AutoCAD Window selection (left-to-right drag): keeps only primitives fully enclosed inside
+    /// the crop rectangle, automatically excluding external flow pipes extending outside.
+    /// </summary>
+    WindowInside,
+
+    /// <summary>
+    /// AutoCAD Crossing selection (right-to-left drag): keeps any primitive intersecting the crop rectangle.
+    /// </summary>
+    Crossing
+}
+
+public readonly record struct CadWorldBounds(double MinX, double MinY, double MaxX, double MaxY)
+{
+    public double Width => MaxX - MinX;
+    public double Height => MaxY - MinY;
+    public double Area => Math.Max(0, Width) * Math.Max(0, Height);
+    public bool IsValid =>
+        double.IsFinite(MinX) && double.IsFinite(MinY) &&
+        double.IsFinite(MaxX) && double.IsFinite(MaxY) &&
+        MaxX >= MinX && MaxY >= MinY;
+
+    public static CadWorldBounds Empty => new(double.PositiveInfinity, double.PositiveInfinity, double.NegativeInfinity, double.NegativeInfinity);
+
+    public CadWorldBounds Normalized() => new(
+        Math.Min(MinX, MaxX),
+        Math.Min(MinY, MaxY),
+        Math.Max(MinX, MaxX),
+        Math.Max(MinY, MaxY));
+
+    public bool ContainsPoint(double x, double y) =>
+        x >= MinX && x <= MaxX && y >= MinY && y <= MaxY;
+
+    public bool ContainsBounds(CadWorldBounds inner) =>
+        inner.MinX >= MinX && inner.MaxX <= MaxX &&
+        inner.MinY >= MinY && inner.MaxY <= MaxY;
+
+    public bool Intersects(CadWorldBounds other) =>
+        other.MaxX >= MinX && other.MinX <= MaxX &&
+        other.MaxY >= MinY && other.MinY <= MaxY;
+
+    public CadWorldBounds Union(CadWorldBounds other)
+    {
+        if (!IsValid) return other;
+        if (!other.IsValid) return this;
+        return new CadWorldBounds(
+            Math.Min(MinX, other.MinX),
+            Math.Min(MinY, other.MinY),
+            Math.Max(MaxX, other.MaxX),
+            Math.Max(MaxY, other.MaxY));
+    }
+
+    public CadWorldBounds Inflate(double margin) =>
+        new(MinX - margin, MinY - margin, MaxX + margin, MaxY + margin);
+}
+
+public sealed record CadBlockInstanceBox(
+    string BlockName,
+    int PrimitiveCount,
+    CadWorldBounds Bounds,
+    int Depth);
+
+public sealed record CadViewportPolyline(
+    string Layer,
+    string StrokeHex,
+    string? FillHex,
+    float[] PointsXY,
+    bool IsClosed,
+    float MinX,
+    float MinY,
+    float MaxX,
+    float MaxY);
+
+public sealed record CadViewportCircle(
+    string Layer,
+    string StrokeHex,
+    string? FillHex,
+    float Cx,
+    float Cy,
+    float Radius);
+
+public sealed record CadViewportEllipse(
+    string Layer,
+    string StrokeHex,
+    string? FillHex,
+    float Cx,
+    float Cy,
+    float Rx,
+    float Ry,
+    float RotationDeg);
+
+public sealed record CadViewportText(
+    string Layer,
+    string ColorHex,
+    float X,
+    float Y,
+    float Height,
+    float RotationDeg,
+    string Text);
+
+/// <summary>
+/// Lightweight vector scene in native CAD world coordinates (Y-up) for razor-sharp,
+/// frustum-culled GPU/Skia rendering at arbitrary zoom levels plus instant block hit-testing.
+/// </summary>
+public sealed class CadViewportScene
+{
+    public CadWorldBounds WorldBounds { get; }
+    public IReadOnlyList<CadViewportPolyline> Polylines { get; }
+    public IReadOnlyList<CadViewportCircle> Circles { get; }
+    public IReadOnlyList<CadViewportEllipse> Ellipses { get; }
+    public IReadOnlyList<CadViewportText> Texts { get; }
+    public IReadOnlyList<CadBlockInstanceBox> BlockInstances { get; }
+    public int TotalPrimitiveCount => Polylines.Count + Circles.Count + Ellipses.Count + Texts.Count;
+
+    public CadViewportScene(
+        CadWorldBounds worldBounds,
+        IReadOnlyList<CadViewportPolyline> polylines,
+        IReadOnlyList<CadViewportCircle> circles,
+        IReadOnlyList<CadViewportEllipse> ellipses,
+        IReadOnlyList<CadViewportText> texts,
+        IReadOnlyList<CadBlockInstanceBox> blockInstances)
+    {
+        WorldBounds = worldBounds;
+        Polylines = polylines;
+        Circles = circles;
+        Ellipses = ellipses;
+        Texts = texts;
+        BlockInstances = blockInstances;
+    }
+
+    /// <summary>
+    /// Finds the smallest-area AutoCAD INSERT block instance enclosing the given CAD world coordinate.
+    /// </summary>
+    public CadBlockInstanceBox? HitTestBlock(double worldX, double worldY)
+    {
+        CadBlockInstanceBox? best = null;
+        double bestArea = double.PositiveInfinity;
+
+        foreach (CadBlockInstanceBox box in BlockInstances)
+        {
+            if (box.PrimitiveCount < 1 || !box.Bounds.IsValid || box.Bounds.Area <= 1e-6)
+                continue;
+            if (!box.Bounds.ContainsPoint(worldX, worldY))
+                continue;
+
+            // Ignore giant sheet-sized blocks covering >85% of the whole drawing unless nothing smaller matches
+            double area = box.Bounds.Area;
+            if (area < bestArea)
+            {
+                bestArea = area;
+                best = box;
+            }
+        }
+
+        return best;
+    }
+}
+
 public sealed class CadImportOptions
 {
     /// <summary>
     /// Optional named CAD block to extract instead of ModelSpace (null or <c>*Model_Space</c> imports ModelSpace).
     /// </summary>
     public string? BlockName { get; set; }
+
+    /// <summary>
+    /// Optional world-space bounding box crop (in native CAD coordinates) to extract a single machine
+    /// or equipment sub-drawing out of a large plant flowsheet.
+    /// </summary>
+    public CadWorldBounds? CropBounds { get; set; }
+
+    /// <summary>
+    /// Controls whether <see cref="CropBounds"/> uses AutoCAD Window (fully inside) or Crossing (intersecting) matching.
+    /// </summary>
+    public CadCropMode CropMode { get; set; } = CadCropMode.WindowInside;
 
     /// <summary>
     /// Optional explicit layer allowlist (case-insensitive). When non-empty, only these layers are imported.
@@ -100,7 +271,12 @@ public sealed record CadLayerInfo(
 
 public sealed record CadBlockInfo(
     string Name,
-    int EntityCount);
+    int EntityCount)
+{
+    public string DisplayLabel => Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase)
+        ? $"Full Drawing ({EntityCount:N0})"
+        : $"{Name} ({EntityCount:N0})";
+}
 
 public sealed record CadDrawingSummary(
     string FileName,
@@ -132,15 +308,23 @@ public sealed record CadImportResult(
     CadDrawingSummary Summary,
     IReadOnlyList<string> Warnings);
 
+internal sealed record CadExtractedCacheEntry(
+    string SourceBlockName,
+    List<CadPrimitive> Primitives,
+    List<CadBlockInstanceBox> BlockInstances,
+    List<string> Warnings);
+
 /// <summary>
-/// Holds a parsed <see cref="CadDocument"/> in memory so desktop UI or batch pipelines can adjust
-/// layer filters, target block, and RDP optimization tolerances instantaneously without re-reading disk.
+/// Holds a parsed <see cref="CadDocument"/> and extracted primitive caches in memory so desktop UI
+/// can pan, zoom, box-crop, toggle layers, and tune RDP tolerances instantaneously without re-reading disk.
 /// </summary>
 public sealed class CadLoadedDocument
 {
     public CadDocument Document { get; }
     public CadDrawingSummary Summary { get; }
     public IReadOnlyList<string> LoadWarnings { get; }
+
+    internal Dictionary<string, CadExtractedCacheEntry> ExtractionCache { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     internal CadLoadedDocument(CadDocument document, CadDrawingSummary summary, IReadOnlyList<string> loadWarnings)
     {

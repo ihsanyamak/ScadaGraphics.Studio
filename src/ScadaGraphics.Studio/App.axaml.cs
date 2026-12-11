@@ -17,10 +17,18 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var vm = new MainWindowViewModel();
             desktop.MainWindow = new MainWindow
             {
-                DataContext = new MainWindowViewModel()
+                DataContext = vm
             };
+
+            if (desktop.Args is { Length: > 0 })
+            {
+                var fileArgs = desktop.Args.Where(File.Exists).ToList();
+                if (fileArgs.Count > 0)
+                    vm.ImportExternalFiles(fileArgs);
+            }
         }
 
         base.OnFrameworkInitializationCompleted();

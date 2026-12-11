@@ -3,6 +3,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using ScadaGraphics.Cad;
 using ScadaGraphics.Studio.ViewModels;
 
 namespace ScadaGraphics.Studio.Views;
@@ -14,6 +15,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
+        CadViewport.CropSelected += OnCadViewportCropSelected;
+        CadViewport.BlockPicked += OnCadViewportBlockPicked;
     }
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
@@ -175,4 +178,19 @@ public sealed partial class MainWindow : Window
         await Clipboard.SetTextAsync(ViewModel.SvgHmiXml);
         ViewModel.StatusMessage = "Copied .svghmi XML to clipboard.";
     }
+
+    private void OnCadViewportCropSelected(CadWorldBounds bounds, CadCropMode mode)
+    {
+        ViewModel?.ApplyCadCrop(bounds, mode);
+    }
+
+    private void OnCadViewportBlockPicked(CadBlockInstanceBox block)
+    {
+        ViewModel?.SelectPickedCadBlock(block);
+    }
+
+    private void OnCadZoomInClick(object? sender, RoutedEventArgs e) => CadViewport.ZoomByStep(1.35);
+    private void OnCadZoomOutClick(object? sender, RoutedEventArgs e) => CadViewport.ZoomByStep(1.0 / 1.35);
+    private void OnCadFitViewClick(object? sender, RoutedEventArgs e) => CadViewport.FitToDrawing();
+    private void OnCadZoomToCropClick(object? sender, RoutedEventArgs e) => CadViewport.ZoomToActiveCrop();
 }
