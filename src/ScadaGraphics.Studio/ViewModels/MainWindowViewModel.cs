@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using ScadaGraphics.Cad;
 using ScadaGraphics.Core.Export;
 using ScadaGraphics.Core.Export.Citect;
+using ScadaGraphics.Core.Export.TiaPortal;
 using ScadaGraphics.Core.Ir;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
@@ -224,6 +225,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _binderAddIsaBadges = true;
     [ObservableProperty] private string _binderStatusText = "Select a layer, group, or color and bind in 1 click.";
     [ObservableProperty] private string _quickBodyColorHex = "#22C55E";
+    [ObservableProperty] private string _opennessAppearanceTagName = "Status";
+    [ObservableProperty] private bool _opennessGroupShapes;
 
     // AutoCAD .DWG / .DXF Importer & Size Optimizer state
     [ObservableProperty] private string _cadLoadedTitle = "No CAD file loaded — drop or open any .dwg / .dxf drawing.";
@@ -870,6 +873,105 @@ public sealed partial class MainWindowViewModel : ObservableObject
             BinderStatusText = $"Bind error: {ex.Message}";
             StatusMessage = $"Dynamic binding failed: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    private async Task SendNativeVectorsToTiaAsync()
+    {
+        if (!TryResolveActiveVectorSource(out string sourceXml, out string symbolName))
+        {
+            StatusMessage = "Select a symbol or load/crop a CAD drawing before sending native vectors to TIA Portal.";
+            return;
+        }
+
+        StatusMessage = $"Importing native WinCC vector screen '{symbolName}' into running TIA Portal via Openness (approve TIA Openness popup if shown)...";
+        try
+        {
+            StateColorMap map = SelectedStateMap ?? StateColorMapRegistry.PlcBitmaskStatusWord;
+            TiaOpennessBridgeResult res = await TiaOpennessVectorBridge.SendLiveToRunningTiaAsync(
+                sourceXml,
+                symbolName,
+                map,
+                OpennessAppearanceTagName,
+                OpennessGroupShapes);
+            StatusMessage = res.Summary;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"TIA Openness vector import error: {ex.Message}";
+        }
+    }
+
+    public async Task ExportNativeVectorsToFolderAsync(string outputDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(outputDirectory))
+            return;
+
+        if (!TryResolveActiveVectorSource(out string sourceXml, out string symbolName))
+        {
+            StatusMessage = "Select a symbol or load/crop a CAD drawing before exporting Openness vectors.";
+            return;
+        }
+
+        try
+        {
+            StateColorMap map = SelectedStateMap ?? StateColorMapRegistry.PlcBitmaskStatusWord;
+            string tag = OpennessAppearanceTagName;
+            bool group = OpennessGroupShapes;
+            TiaOpennessScreenResult res = await Task.Run(() =>
+                TiaOpennessVectorBridge.ExportToFolder(sourceXml, symbolName, map, tag, group, outputDirectory));
+            StatusMessage = $"Exported '{res.ScreenName}_screen.xml' ({res.TotalShapeCount} native WinCC shapes, {res.AnimatedBodyShapeCount} with Appearance + Flashing) + import helper -> {outputDirectory}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Openness vector export failed: {ex.Message}";
+        }
+    }
+
+    private bool TryResolveActiveVectorSource(out string sourceXml, out string symbolName)
+    {
+        if (SelectedCenterTabIndex == 2 && _loadedCad is not null && _lastCadResult is not null && _lastCadResult.Stats.OutputElementCount > 0)
+        {
+            if (CadSolidBodySilhouette)
+            {
+                sourceXml = _lastCadResult.SvgXml;
+            }
+            else
+            {
+                CadImportOptions opts = BuildCadImportOptions(includeCrop: true);
+                opts.GenerateSolidBodySilhouette = true;
+                opts.HighContrastLinesOnSolidBody = true;
+                sourceXml = CadImporter.Import(_loadedCad, opts).SvgXml;
+            }
+
+            string baseName = SanitizeCadSymbolName(CadImportSymbolName);
+            if (string.IsNullOrWhiteSpace(baseName))
+            {
+                baseName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
+                if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
+                    !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    baseName = $"{baseName}_{SelectedCadBlock.Name}";
+                }
+                else if (ActiveCadCropBounds.HasValue)
+                {
+                    baseName = $"{baseName}_Crop";
+                }
+            }
+            symbolName = TiaOpennessScreenExporter.SanitizeScreenName(baseName);
+            return true;
+        }
+
+        if (SelectedSymbol is not null && !string.IsNullOrWhiteSpace(SvgHmiXml))
+        {
+            sourceXml = SvgHmiXml;
+            symbolName = TiaOpennessScreenExporter.SanitizeScreenName(SelectedSymbol.Id);
+            return true;
+        }
+
+        sourceXml = string.Empty;
+        symbolName = string.Empty;
+        return false;
     }
 
     [RelayCommand]

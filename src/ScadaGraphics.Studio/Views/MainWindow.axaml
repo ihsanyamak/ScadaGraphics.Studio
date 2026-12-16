@@ -415,9 +415,9 @@
                 </Grid>
               </Grid>
 
-              <!-- 1-Click Import Selection to Vault / Send to TIA / Draw Native Vector in Citect Footer -->
+              <!-- 1-Click Import Selection to Vault / Send to TIA / Native Vectors to TIA / Draw Native Vector in Citect Footer -->
               <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,6,0,0">
-                <Grid ColumnDefinitions="Auto,145,Auto,*,Auto,Auto,Auto" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="Auto,130,Auto,*,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
                   <TextBlock Grid.Column="0" Text="Symbol Name:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
                   <TextBox Grid.Column="1" Text="{Binding CadImportSymbolName}" PlaceholderText="e.g. Plansifter_01" FontSize="11.5" Margin="0,0,8,0" />
                   <TextBlock Grid.Column="2" Text="Auto-Bind:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
@@ -428,9 +428,10 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="4" Classes="toolbar" Content="Send to TIA" Command="{Binding SendCadSelectionToTiaPortalCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Optimize, apply Auto-Bind, install directly into the running TIA Portal, and refresh Dynamic Widgets" />
-                  <Button Grid.Column="5" Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawCadSelectionInCitectCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Draw this CAD crop/block as native Citect vector polygons (Fill -> Color enabled) directly into Citect Graphics Builder" />
-                  <Button Grid.Column="6" Classes="accent" Content="Import to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
+                  <Button Grid.Column="4" Classes="toolbar" Content="Vectors to TIA" Command="{Binding SendNativeVectorsToTiaCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Import native editable WinCC Polygon/Rectangle/Circle/Polyline + pre-wired Animations -> Display -> Appearance (Range + Flashing) into running TIA Portal via Openness (ready for Ctrl+C -> Ctrl+V into RT Prof Faceplates)" />
+                  <Button Grid.Column="5" Classes="toolbar" Content="Send to TIA" Command="{Binding SendCadSelectionToTiaPortalCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Optimize, apply Auto-Bind, install .svghmi widget directly into the running TIA Portal, and refresh Dynamic Widgets" />
+                  <Button Grid.Column="6" Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawCadSelectionInCitectCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Draw this CAD crop/block as native Citect vector polygons (Fill -> Color enabled) directly into Citect Graphics Builder" />
+                  <Button Grid.Column="7" Classes="accent" Content="Import to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
                 </Grid>
               </Border>
             </Grid>
@@ -464,30 +465,49 @@
                 </ListBox.ItemTemplate>
               </ListBox>
 
-              <Border Grid.Row="2" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,8,0,6">
+              <ScrollViewer Grid.Row="2" MaxHeight="340" VerticalScrollBarVisibility="Auto" Margin="0,8,0,6">
                 <StackPanel Spacing="6">
-                  <TextBlock Classes="section-title" Text="1-CLICK BIND ACTIONS (PORTAL V20 XSD CLEAN)" />
-                  <Button Classes="accent" HorizontalAlignment="Stretch" Content="Bind BodyColor (Like WinCC Square BackColor)" Command="{Binding ApplyDirectBodyColorCommand}" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind StrokeColor (Dynamic Line/Outline Color)" Command="{Binding ApplyDirectStrokeColorCommand}" />
-                  <Grid ColumnDefinitions="*,Auto,Auto" VerticalAlignment="Center">
-                    <ComboBox Grid.Column="0" HorizontalAlignment="Stretch" ItemsSource="{Binding AvailableStateMaps}" SelectedItem="{Binding SelectedStateMap}" Margin="0,0,4,0">
-                      <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="themes:StateColorMap">
-                          <TextBlock Text="{Binding Name}" />
-                        </DataTemplate>
-                      </ComboBox.ItemTemplate>
-                    </ComboBox>
-                    <Button Grid.Column="1" Classes="chip" Content="Load" Click="OnLoadStateMapClick" Margin="0,0,4,0" ToolTip.Tip="Load custom state-map.json" />
-                    <Button Grid.Column="2" Classes="chip" Content="Save" Click="OnSaveStateMapClick" ToolTip.Tip="Save active state-map.json template" />
-                  </Grid>
-                  <Grid ColumnDefinitions="*,6,*">
-                    <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateFillLabel}" Command="{Binding ApplyStateFillCommand}" />
-                    <Button Grid.Column="2" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateStrokeLabel}" Command="{Binding ApplyStateStrokeCommand}" />
-                  </Grid>
-                  <CheckBox Content="Inject Upright ISA-101 Status Badges (Fault/Warn/Man/Byp)" IsChecked="{Binding BinderAddIsaBadges}" FontSize="11" />
-                  <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind FillLevel (0–100% Container Clip Mask)" Command="{Binding ApplyFillLevelClipCommand}" />
+                  <Border Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8">
+                    <StackPanel Spacing="6">
+                      <TextBlock Classes="section-title" Text="1-CLICK BIND ACTIONS (PORTAL V20 XSD CLEAN)" />
+                      <Button Classes="accent" HorizontalAlignment="Stretch" Content="Bind BodyColor (Like WinCC Square BackColor)" Command="{Binding ApplyDirectBodyColorCommand}" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind StrokeColor (Dynamic Line/Outline Color)" Command="{Binding ApplyDirectStrokeColorCommand}" />
+                      <Grid ColumnDefinitions="*,Auto,Auto" VerticalAlignment="Center">
+                        <ComboBox Grid.Column="0" HorizontalAlignment="Stretch" ItemsSource="{Binding AvailableStateMaps}" SelectedItem="{Binding SelectedStateMap}" Margin="0,0,4,0">
+                          <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="themes:StateColorMap">
+                              <TextBlock Text="{Binding Name}" />
+                            </DataTemplate>
+                          </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Grid.Column="1" Classes="chip" Content="Load" Click="OnLoadStateMapClick" Margin="0,0,4,0" ToolTip.Tip="Load custom state-map.json" />
+                        <Button Grid.Column="2" Classes="chip" Content="Save" Click="OnSaveStateMapClick" ToolTip.Tip="Save active state-map.json template" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,6,*">
+                        <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateFillLabel}" Command="{Binding ApplyStateFillCommand}" />
+                        <Button Grid.Column="2" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateStrokeLabel}" Command="{Binding ApplyStateStrokeCommand}" />
+                      </Grid>
+                      <CheckBox Content="Inject Upright ISA-101 Status Badges (Fault/Warn/Man/Byp)" IsChecked="{Binding BinderAddIsaBadges}" FontSize="11" />
+                      <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind FillLevel (0–100% Container Clip Mask)" Command="{Binding ApplyFillLevelClipCommand}" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="5" Padding="8">
+                    <StackPanel Spacing="6">
+                      <TextBlock Classes="section-title" Text="WINCC NATIVE VECTORS (OPENNESS XML + APPEARANCE)" />
+                      <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Text="Appearance Tag:" VerticalAlignment="Center" FontSize="11" Foreground="#94A3B8" Margin="0,0,6,0" />
+                        <TextBox Grid.Column="1" Text="{Binding OpennessAppearanceTagName}" PlaceholderText="Status" FontSize="11" Padding="4,2" MinHeight="24" Margin="0,0,8,0" />
+                        <CheckBox Grid.Column="2" Content="Group" IsChecked="{Binding OpennessGroupShapes}" FontSize="11" ToolTip.Tip="Wrap shapes in Hmi.Screen.Group (leave unchecked to edit Polygon Appearance directly in Faceplates)" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,6,Auto">
+                        <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="Send Vectors to TIA (Openness)" Command="{Binding SendNativeVectorsToTiaCommand}" ToolTip.Tip="Imports native Polygon/Rectangle/Circle/Polyline + pre-wired Animations -> Display -> Appearance (Range + Flashing) into running TIA Portal V20" />
+                        <Button Grid.Column="2" Classes="toolbar" Content="Save XML" Click="OnExportOpennessVectorsClick" ToolTip.Tip="Save Portal V20 Openness _screen.xml + PowerShell importer script to a folder" />
+                      </Grid>
+                    </StackPanel>
+                  </Border>
                 </StackPanel>
-              </Border>
+              </ScrollViewer>
 
               <Border Grid.Row="3" Background="#0D1520" BorderBrush="#243041" BorderThickness="1" CornerRadius="4" Padding="8,6">
                 <TextBlock Text="{Binding BinderStatusText}" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap" />

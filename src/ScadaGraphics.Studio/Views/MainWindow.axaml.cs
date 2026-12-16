@@ -199,6 +199,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnExportOpennessVectorsClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Folder for TIA Portal V20 Openness Native Vector Screen (.xml + Importer)",
+            AllowMultiple = false
+        });
+        string? path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { await ViewModel.ExportNativeVectorsToFolderAsync(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"Openness vector export failed: {ex.Message}"; }
+        }
+    }
+
     private async void OnExportPackClick(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is null) return;

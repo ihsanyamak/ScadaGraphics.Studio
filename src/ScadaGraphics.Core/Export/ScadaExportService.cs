@@ -150,6 +150,20 @@ public static class ScadaExportService
                     string widgetPath = Path.Combine(outDir, "DynamicWidgets", categoryFolder, $"{sym.Id}.svghmi");
                     WriteText(widgetPath, svghmiXml, outDir, filesWritten);
 
+                    TiaOpennessScreenResult openness = TiaOpennessScreenExporter.Export(
+                        svghmiXml,
+                        sym.Id,
+                        new TiaOpennessScreenOptions
+                        {
+                            ScreenName = TiaOpennessScreenExporter.SanitizeScreenName(sym.Id),
+                            TargetSizePx = Math.Max(size, 260),
+                            StateMap = pack.CustomStateMap ?? StateColorMapRegistry.CreateSequential0To5(theme)
+                        });
+                    string opennessDir = Path.Combine(outDir, "OpennessVectors", categoryFolder);
+                    WriteText(Path.Combine(opennessDir, $"{openness.ScreenName}_screen.xml"), openness.ScreenXml, outDir, filesWritten);
+                    WriteText(Path.Combine(opennessDir, $"{openness.ScreenName}_import_tia.ps1"), openness.ImportScriptPs1, outDir, filesWritten);
+                    WriteText(Path.Combine(opennessDir, $"{openness.ScreenName}_import_tia.cmd"), openness.LauncherCmd, outDir, filesWritten);
+
                     ExportStateRotationMatrix(
                         sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "FaceplateGraphics", categoryFolder, sym.Id),
@@ -598,8 +612,10 @@ public static class ScadaExportService
         md.AppendLine("- WinCC Unified scans `<Project>\\UserFiles\\SvgControls\\`, whereas WinCC RT Professional V20.0's `SvgHmiView` screen designer and `SVGHMIViewGenerator` compiler resolve `DynamicSVGHMIFilePath` from `<Portal V20>\\Data\\Hmi\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\<Category>\\`.");
         md.AppendLine("- When compiling the WinCC RT Professional project, TIA Portal automatically copies used `.svghmi` widgets into Runtime `GraCS\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\Custom\\`.");
         md.AppendLine();
-        md.AppendLine("## Faceplate Graphics");
-        md.AppendLine("- WinCC RT Professional V20 does not expose dynamic SVG properties on Faceplate interfaces; use `FaceplateGraphics/` with `graphic-lists.{csv,json,md}` for Faceplates.");
+        md.AppendLine("## Faceplate Options in WinCC RT Professional V20");
+        md.AppendLine("- **Option 1 — Native WinCC Vector Shapes + `Animations -> Display -> Appearance` (`OpennessVectors/`):** Run `<symbol>_import_tia.cmd` while TIA Portal V20 is open to import native editable WinCC `Polygon` / `Rectangle` / `Circle` / `Ellipse` / `Polyline` objects (with pre-configured `Range` + native `Flashing` rules) into a staging Comfort screen, then `Ctrl+A -> Ctrl+C -> Ctrl+V` into your RT Professional Faceplate.");
+        md.AppendLine("- **Option 2 — Dynamic `.svghmi` Widget (`DynamicWidgets/`):** Place the widget inside a Faceplate and bind `Symbol Properties -> Status` directly to your PLC UDT interface.");
+        md.AppendLine("- **Option 3 — Multi-State Graphic List (`FaceplateGraphics/`):** Use the pre-rendered per-state graphics together with `graphic-lists.{csv,json,md}`.");
         if (pack.CustomStateMap is { IsStandardSequential: false } cm)
         {
             md.AppendLine($"- Active State Map: **{cm.Name}** (`ParamProps.{cm.ParameterName}`) — {cm.Rules.Count} PLC status values deduplicated into **{cm.GetDistinctColorGroups().Count}** unique color graphics (see `state-map.json` and `graphic-lists.md` for WinCC `COLORREF` BGR integers & flash rules).");

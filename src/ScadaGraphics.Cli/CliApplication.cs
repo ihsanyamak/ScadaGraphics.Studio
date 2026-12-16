@@ -5,6 +5,7 @@ using ScadaGraphics.Core.Catalog;
 using ScadaGraphics.Core.Export;
 using ScadaGraphics.Core.Export.Citect;
 using ScadaGraphics.Core.Export.Emf;
+using ScadaGraphics.Core.Export.TiaPortal;
 using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Ir;
 using ScadaGraphics.Core.Rtpu;
@@ -173,6 +174,41 @@ public static class CliApplication
                 }
                 stdout.WriteLine($"Generated WinCC OA native XML panel ({oa.Shapes.Count} editable shapes): {Path.GetFullPath(outPath)}");
                 stdout.WriteLine($"Generated WinCC OA CTRL snippet: {ctlPath}");
+            }
+            return 0;
+        }
+
+        if (format is "tia-openness" or "openness" or "openness-xml" or "wincc-vectors")
+        {
+            StateColorMap opennessMap = opts.TryGetValue("state-map", out string? genMapStr) && !string.IsNullOrWhiteSpace(genMapStr)
+                ? StateColorMapRegistry.Resolve(genMapStr, theme)
+                : StateColorMapRegistry.PlcBitmaskStatusWord;
+            TiaOpennessScreenResult op = TiaOpennessScreenExporter.Export(
+                svghmiXml,
+                doc.DisplayName,
+                new TiaOpennessScreenOptions
+                {
+                    ScreenName = TiaOpennessScreenExporter.SanitizeScreenName(opts.GetValueOrDefault("name") ?? doc.DisplayName),
+                    TargetSizePx = Math.Max(size, 240),
+                    StateMap = opennessMap,
+                    AppearanceTagName = opts.GetValueOrDefault("tag") ?? "Status",
+                    GroupShapes = opts.ContainsKey("group")
+                });
+            if (string.IsNullOrWhiteSpace(outPath))
+            {
+                stdout.WriteLine(op.ScreenXml);
+            }
+            else
+            {
+                EnsureParentDir(outPath);
+                File.WriteAllText(outPath, op.ScreenXml);
+                string dir = Path.GetDirectoryName(Path.GetFullPath(outPath))!;
+                string ps1Path = Path.Combine(dir, $"{op.ScreenName}_import_tia.ps1");
+                string cmdPath = Path.Combine(dir, $"{op.ScreenName}_import_tia.cmd");
+                File.WriteAllText(ps1Path, op.ImportScriptPs1);
+                File.WriteAllText(cmdPath, op.LauncherCmd);
+                stdout.WriteLine($"Generated TIA Portal V20 Openness native vector screen ({op.TotalShapeCount} shapes, {op.AnimatedBodyShapeCount} with Appearance Animation): {Path.GetFullPath(outPath)}");
+                stdout.WriteLine($"Generated Openness import helper: {cmdPath}");
             }
             return 0;
         }
@@ -531,6 +567,11 @@ public static class CliApplication
             return 0;
         }
 
+        bool isTiaOpennessExport = string.Equals(opts.GetValueOrDefault("format"), "tia-openness", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(opts.GetValueOrDefault("format"), "openness", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(opts.GetValueOrDefault("format"), "openness-xml", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(opts.GetValueOrDefault("format"), "wincc-vectors", StringComparison.OrdinalIgnoreCase);
+
         var cadOpts = new CadImportOptions
         {
             BlockName = opts.GetValueOrDefault("block"),
@@ -539,8 +580,8 @@ public static class CliApplication
             IncludeText = !opts.ContainsKey("no-text"),
             IncludeHatches = !opts.ContainsKey("no-hatches"),
             MergePathsByStyle = !opts.ContainsKey("no-merge"),
-            GenerateSolidBodySilhouette = opts.ContainsKey("solid-body"),
-            HighContrastLinesOnSolidBody = opts.ContainsKey("solid-body"),
+            GenerateSolidBodySilhouette = opts.ContainsKey("solid-body") || isTiaOpennessExport,
+            HighContrastLinesOnSolidBody = opts.ContainsKey("solid-body") || isTiaOpennessExport,
             DecimalPlaces = TryGetInt(opts, "decimals", 1)
         };
 
@@ -625,7 +666,27 @@ public static class CliApplication
         if (!string.IsNullOrWhiteSpace(outPath))
         {
             EnsureParentDir(outPath);
-            if (outExt == ".xml")
+            if (isTiaOpennessExport)
+            {
+                TiaOpennessScreenResult op = TiaOpennessScreenExporter.Export(
+                    outputXml,
+                    widgetName,
+                    new TiaOpennessScreenOptions
+                    {
+                        ScreenName = TiaOpennessScreenExporter.SanitizeScreenName(opts.GetValueOrDefault("name") ?? widgetName),
+                        TargetSizePx = TryGetInt(opts, "size", 280),
+                        StateMap = customStateMap ?? StateColorMapRegistry.PlcBitmaskStatusWord,
+                        AppearanceTagName = opts.GetValueOrDefault("tag") ?? "Status",
+                        GroupShapes = opts.ContainsKey("group")
+                    });
+                File.WriteAllText(outPath, op.ScreenXml);
+                string dir = Path.GetDirectoryName(Path.GetFullPath(outPath))!;
+                File.WriteAllText(Path.Combine(dir, $"{op.ScreenName}_import_tia.ps1"), op.ImportScriptPs1);
+                File.WriteAllText(Path.Combine(dir, $"{op.ScreenName}_import_tia.cmd"), op.LauncherCmd);
+                if (!opts.ContainsKey("json"))
+                    stdout.WriteLine($"Exported TIA Portal V20 Openness native vector screen ({op.TotalShapeCount} shapes, {op.AnimatedBodyShapeCount} with Appearance Animation): {Path.GetFullPath(outPath)}");
+            }
+            else if (outExt == ".xml")
             {
                 WinCcOaPanelExportResult oa = WinCcOaPanelExporter.ExportPanel(outputXml, widgetName, theme);
                 File.WriteAllText(outPath, oa.PanelXml);
@@ -847,7 +908,7 @@ public static class CliApplication
     private static readonly HashSet<string> BooleanFlags = new(StringComparer.OrdinalIgnoreCase)
     {
         "fix", "widget", "json", "no-seed", "no-sanitize", "help",
-        "inspect", "badges", "no-filter-noisy", "include-hidden", "no-text", "no-hatches", "no-merge", "solid-body"
+        "inspect", "badges", "no-filter-noisy", "include-hidden", "no-text", "no-hatches", "no-merge", "solid-body", "group"
     };
 
     private static Dictionary<string, string?> ParseOptions(string[] args, out List<string> positionals)
@@ -920,12 +981,12 @@ public static class CliApplication
         stdout.WriteLine("  generate <symbol-type> [--theme isa101|classic-wincc|dark-control-room|<theme.json>]");
         stdout.WriteLine("           [--state 0..5] [--fill 0..100] [--position 0..100] [--rotation 0|90|180|270]");
         stdout.WriteLine("           [--label <tag>] [--dtd svg14|svg18|svg19] [--size 128] [--scale 1..4]");
-        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa|citect-vbs] --out <file>");
+        stdout.WriteLine("           [--format svghmi|svg|emf|png|bmp-chroma|bmp-matte|wincc-oa|citect-vbs|tia-openness] [--state-map standard|bitmask|<map.json>] [--tag <name>] [--group] --out <file>");
         stdout.WriteLine("  lint <file.svg|.svghmi> [--widget] [--fix] [--out <fixed-file>] [--json]");
         stdout.WriteLine("  cad-import <file.dwg|.dxf> [--inspect] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>]");
         stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge] [--solid-body]");
         stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--state-map standard|bitmask|<map.json>] [--badges]");
-        stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml|.vbs>");
+        stdout.WriteLine("             [--format tia-openness] [--tag <name>] [--group] [--vault <dir>] --out <file.svg|.svghmi|.xml|.vbs>");
         stdout.WriteLine("  bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] --mode body-color|stroke-color|state-fill|state-stroke|fill-level");
         stdout.WriteLine("       [--target all|layer:<id>|fill:<#hex>|stroke:<#hex>|id:<id>] [--param <name>] [--color <#hex>]");
         stdout.WriteLine("       [--state-map standard|bitmask|<map.json>] [--badges] [--theme <id>] --out <file.svghmi>");
