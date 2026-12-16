@@ -67,6 +67,12 @@ public sealed class DynamicBindOptions
     public string? ParameterName { get; set; }
     public string? DefaultColorHex { get; set; }
     public ScadaTheme? Theme { get; set; }
+    /// <summary>
+    /// Optional custom status-to-color table (e.g., <see cref="StateColorMapRegistry.PlcBitmaskStatusWord"/> or user JSON).
+    /// When set to a non-sequential map, <see cref="DynamicBindMode.StateColorFill"/> and
+    /// <see cref="DynamicBindMode.StateColorStroke"/> generate <c>ParamProps.&lt;ParameterName&gt;</c> rules from this map.
+    /// </summary>
+    public StateColorMap? CustomStateMap { get; set; }
     public bool AddIsaStatusBadges { get; set; }
     public bool SanitizeFirst { get; set; } = true;
     public string? WidgetName { get; set; }
@@ -347,24 +353,50 @@ public static partial class SvgDynamicBinder
                 if (fillTargets.Count == 0)
                     break;
 
-                RemoveUnusedAutoBasicColor(root, selfEl, "State");
-                EnsureStateParametersAndLocals(selfEl, defsEl, theme, paramsAdded);
+                StateColorMap? customMap = options.CustomStateMap is { IsStandardSequential: false, Rules.Count: > 0 } cm ? cm : null;
+                string fallbackFillHex;
+                string stateParamName;
+
+                if (customMap is not null)
+                {
+                    stateParamName = EnsureCustomStateMapParametersAndLocals(selfEl, defsEl, customMap, options.ParameterName, paramsAdded);
+                    RemoveUnusedAutoBasicColor(root, selfEl, stateParamName);
+                    fallbackFillHex = customMap.GetDefaultRule().NormalizedFillHex;
+                }
+                else
+                {
+                    stateParamName = "State";
+                    RemoveUnusedAutoBasicColor(root, selfEl, stateParamName);
+                    EnsureStateParametersAndLocals(selfEl, defsEl, theme, paramsAdded);
+                    fallbackFillHex = theme.StoppedFill;
+                }
 
                 const string expr = "{{ LocalProps.StateColorCss }}";
                 foreach (XElement el in fillTargets)
                 {
                     RemoveStyleProperty(el, "fill");
-                    el.SetAttributeValue("fill", theme.StoppedFill);
+                    el.SetAttributeValue("fill", fallbackFillHex);
                     el.SetAttributeValue(SvgHmiNamespaces.HmiBind + "fill", expr);
                     boundCount++;
                 }
 
                 if (options.AddIsaStatusBadges)
                 {
-                    UpsertIsaStatusBadges(root, theme);
-                    notes.Add("Injected upright ISA-101 redundant status badges (Fault/Warning/Manual/Bypass) scaled to viewBox.");
+                    if (customMap is not null)
+                    {
+                        if (UpsertCustomMapStatusBadges(root, customMap, stateParamName, theme))
+                            notes.Add($"Injected upright ISA-101 status badges bound to ParamProps.{stateParamName}.");
+                    }
+                    else
+                    {
+                        UpsertIsaStatusBadges(root, theme);
+                        notes.Add("Injected upright ISA-101 redundant status badges (Fault/Warning/Manual/Bypass) scaled to viewBox.");
+                    }
                 }
-                notes.Add($"Bound {boundCount} element(s) fill to 6-state equipment State (0..5) using theme '{theme.Name}'.");
+
+                notes.Add(customMap is not null
+                    ? $"Bound {boundCount} element(s) fill to custom state map '{customMap.Name}' (ParamProps.{stateParamName}, {customMap.Rules.Count} rules, {customMap.GetDistinctColorGroups().Count} distinct colors)."
+                    : $"Bound {boundCount} element(s) fill to 6-state equipment State (0..5) using theme '{theme.Name}'.");
                 break;
             }
 
@@ -376,14 +408,29 @@ public static partial class SvgDynamicBinder
                     break;
                 }
 
-                RemoveUnusedAutoBasicColor(root, selfEl, "State");
-                EnsureStateParametersAndLocals(selfEl, defsEl, theme, paramsAdded);
+                StateColorMap? customMap = options.CustomStateMap is { IsStandardSequential: false, Rules.Count: > 0 } cm ? cm : null;
+                string fallbackStrokeHex;
+                string stateParamName;
+
+                if (customMap is not null)
+                {
+                    stateParamName = EnsureCustomStateMapParametersAndLocals(selfEl, defsEl, customMap, options.ParameterName, paramsAdded);
+                    RemoveUnusedAutoBasicColor(root, selfEl, stateParamName);
+                    fallbackStrokeHex = customMap.GetDefaultRule().NormalizedFillHex;
+                }
+                else
+                {
+                    stateParamName = "State";
+                    RemoveUnusedAutoBasicColor(root, selfEl, stateParamName);
+                    EnsureStateParametersAndLocals(selfEl, defsEl, theme, paramsAdded);
+                    fallbackStrokeHex = theme.StoppedFill;
+                }
 
                 const string expr = "{{ LocalProps.StateColorCss }}";
                 foreach (XElement el in matched)
                 {
                     RemoveStyleProperty(el, "stroke");
-                    el.SetAttributeValue("stroke", theme.StoppedFill);
+                    el.SetAttributeValue("stroke", fallbackStrokeHex);
                     el.SetAttributeValue(SvgHmiNamespaces.HmiBind + "stroke", expr);
                     EnsureVisibleStrokeWidth(el);
                     boundCount++;
@@ -391,10 +438,21 @@ public static partial class SvgDynamicBinder
 
                 if (options.AddIsaStatusBadges)
                 {
-                    UpsertIsaStatusBadges(root, theme);
-                    notes.Add("Injected upright ISA-101 redundant status badges (Fault/Warning/Manual/Bypass) scaled to viewBox.");
+                    if (customMap is not null)
+                    {
+                        if (UpsertCustomMapStatusBadges(root, customMap, stateParamName, theme))
+                            notes.Add($"Injected upright ISA-101 status badges bound to ParamProps.{stateParamName}.");
+                    }
+                    else
+                    {
+                        UpsertIsaStatusBadges(root, theme);
+                        notes.Add("Injected upright ISA-101 redundant status badges (Fault/Warning/Manual/Bypass) scaled to viewBox.");
+                    }
                 }
-                notes.Add($"Bound {boundCount} element(s) stroke to 6-state equipment State (0..5) using theme '{theme.Name}'.");
+
+                notes.Add(customMap is not null
+                    ? $"Bound {boundCount} element(s) stroke to custom state map '{customMap.Name}' (ParamProps.{stateParamName}, {customMap.Rules.Count} rules, {customMap.GetDistinctColorGroups().Count} distinct colors)."
+                    : $"Bound {boundCount} element(s) stroke to 6-state equipment State (0..5) using theme '{theme.Name}'.");
                 break;
             }
 
@@ -784,6 +842,237 @@ public static partial class SvgDynamicBinder
             "StateColorCss",
             "string",
             "{{ Converter.RGBA(LocalProps.StateColor) }}");
+    }
+
+    private static string EnsureCustomStateMapParametersAndLocals(
+        XElement selfEl,
+        XElement defsEl,
+        StateColorMap map,
+        string? paramNameOverride,
+        List<string> paramsAdded)
+    {
+        string stateParamName = SanitizeParamName(
+            !string.IsNullOrWhiteSpace(paramNameOverride) ? paramNameOverride : map.ParameterName,
+            "Status");
+        StateColorRule defaultRule = map.GetDefaultRule();
+
+        UpsertParamDef(selfEl, stateParamName, "number", defaultRule.Value.ToString(CultureInfo.InvariantCulture), paramsAdded);
+
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { stateParamName };
+        var colorParamByHex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (colorHex, repRule, _) in map.GetDistinctColorGroups())
+        {
+            string colorParamName = BuildColorParamName(repRule, usedNames);
+            colorParamByHex[colorHex] = colorParamName;
+            UpsertParamDef(selfEl, colorParamName, "HmiColor", HmiColor.Parse(colorHex).ToHmiHex(), paramsAdded);
+        }
+
+        string defaultColorParam = colorParamByHex[defaultRule.NormalizedFillHex];
+        List<StateColorRule> nonDefaultRules = map.Rules
+            .Where(r => r.Value != defaultRule.Value)
+            .ToList();
+
+        string expr = $"ParamProps.{defaultColorParam}";
+        for (int i = nonDefaultRules.Count - 1; i >= 0; i--)
+        {
+            StateColorRule r = nonDefaultRules[i];
+            string cp = colorParamByHex[r.NormalizedFillHex];
+            string wrappedFallback = i == nonDefaultRules.Count - 1 ? expr : $"({expr})";
+            expr = $"eq(ParamProps.{stateParamName}, {r.Value.ToString(CultureInfo.InvariantCulture)}) ? ParamProps.{cp} : {wrappedFallback}";
+        }
+
+        UpsertLocalDef(defsEl, "StateColor", "HmiColor", $"{{{{ {expr} }}}}");
+        UpsertLocalDef(defsEl, "StateColorCss", "string", "{{ Converter.RGBA(LocalProps.StateColor) }}");
+        return stateParamName;
+    }
+
+    private static string BuildColorParamName(StateColorRule rule, HashSet<string> usedNames)
+    {
+        string source = !string.IsNullOrWhiteSpace(rule.Name) ? rule.Name : rule.ShortCode;
+        var sb = new StringBuilder();
+        bool capNext = true;
+        foreach (char c in source)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                sb.Append(capNext ? char.ToUpperInvariant(c) : c);
+                capNext = false;
+            }
+            else
+            {
+                capNext = true;
+            }
+        }
+
+        string baseName = sb.ToString();
+        if (string.IsNullOrEmpty(baseName) || char.IsDigit(baseName[0]))
+            baseName = $"State{rule.Value.ToString(CultureInfo.InvariantCulture)}";
+
+        if (!baseName.EndsWith("Color", StringComparison.OrdinalIgnoreCase))
+            baseName += "Color";
+
+        string candidate = baseName;
+        int suffix = 2;
+        while (!usedNames.Add(candidate))
+            candidate = $"{baseName}{suffix++}";
+        return candidate;
+    }
+
+    private static bool UpsertCustomMapStatusBadges(XElement root, StateColorMap map, string stateParamName, ScadaTheme theme)
+    {
+        root.Elements(SvgHmiNamespaces.Svg + "g")
+            .Where(g => string.Equals(g.Attribute("id")?.Value, "isa-status-badges", StringComparison.OrdinalIgnoreCase))
+            .Remove();
+
+        List<int> faultValues = map.Rules
+            .Where(r => r.Flashes || r.Name.Contains("Fault", StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.Value)
+            .Distinct()
+            .ToList();
+        List<int> warningValues = map.Rules
+            .Where(r => r.Name.Contains("Warning", StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.Value)
+            .Distinct()
+            .ToList();
+        List<int> manualValues = map.Rules
+            .Where(r => r.Name.Contains("Manual", StringComparison.OrdinalIgnoreCase) && !faultValues.Contains(r.Value))
+            .Select(r => r.Value)
+            .Distinct()
+            .ToList();
+        List<int> bypassValues = map.Rules
+            .Where(r => r.Name.Contains("Bypass", StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.Value)
+            .Distinct()
+            .ToList();
+
+        if (faultValues.Count == 0 && warningValues.Count == 0 && manualValues.Count == 0 && bypassValues.Count == 0)
+            return false;
+
+        var (vbX, vbY, vbW, vbH) = ParseViewBox(root);
+        double minDim = Math.Min(vbW, vbH);
+        double badgeSize = Math.Clamp(minDim * 0.19, 10.0, minDim * 0.28);
+        double scale = badgeSize / 24.0;
+        double tx = vbX + vbW - badgeSize - Math.Max(2.0, minDim * 0.03);
+        double ty = vbY + Math.Max(2.0, minDim * 0.03);
+
+        var badges = new XElement(SvgHmiNamespaces.Svg + "g",
+            new XAttribute("id", "isa-status-badges"),
+            new XAttribute("transform", $"translate({Fmt(tx)},{Fmt(ty)}) scale({Fmt(scale)})"));
+
+        if (faultValues.Count > 0)
+        {
+            badges.Add(new XElement(SvgHmiNamespaces.Svg + "g",
+                new XAttribute("id", "badge-fault"),
+                new XAttribute("display", "none"),
+                new XAttribute(SvgHmiNamespaces.HmiBind + "display", BuildAnyEqualsDisplayExpr(stateParamName, faultValues)),
+                new XElement(SvgHmiNamespaces.Svg + "polygon",
+                    new XAttribute("points", "12,0 24,12 12,24 0,12"),
+                    new XAttribute("fill", theme.FaultFill),
+                    new XAttribute("stroke", "#FFFFFF"),
+                    new XAttribute("stroke-width", "1.6"),
+                    new XAttribute("stroke-linejoin", "round")),
+                new XElement(SvgHmiNamespaces.Svg + "text",
+                    new XAttribute("x", "12"),
+                    new XAttribute("y", "12.5"),
+                    new XAttribute("font-family", "Arial, Helvetica, sans-serif"),
+                    new XAttribute("font-size", "13"),
+                    new XAttribute("font-weight", "bold"),
+                    new XAttribute("text-anchor", "middle"),
+                    new XAttribute("dominant-baseline", "central"),
+                    new XAttribute("fill", theme.BadgeTextColor),
+                    "!")));
+        }
+
+        if (warningValues.Count > 0)
+        {
+            badges.Add(new XElement(SvgHmiNamespaces.Svg + "g",
+                new XAttribute("id", "badge-warning"),
+                new XAttribute("display", "none"),
+                new XAttribute(SvgHmiNamespaces.HmiBind + "display", BuildAnyEqualsDisplayExpr(stateParamName, warningValues)),
+                new XElement(SvgHmiNamespaces.Svg + "polygon",
+                    new XAttribute("points", "12,1 24,23 0,23"),
+                    new XAttribute("fill", theme.WarningFill),
+                    new XAttribute("stroke", "#1E252D"),
+                    new XAttribute("stroke-width", "1.5"),
+                    new XAttribute("stroke-linejoin", "round")),
+                new XElement(SvgHmiNamespaces.Svg + "text",
+                    new XAttribute("x", "12"),
+                    new XAttribute("y", "16"),
+                    new XAttribute("font-family", "Arial, Helvetica, sans-serif"),
+                    new XAttribute("font-size", "12"),
+                    new XAttribute("font-weight", "bold"),
+                    new XAttribute("text-anchor", "middle"),
+                    new XAttribute("dominant-baseline", "central"),
+                    new XAttribute("fill", "#1A1E24"),
+                    "!")));
+        }
+
+        if (manualValues.Count > 0)
+        {
+            badges.Add(new XElement(SvgHmiNamespaces.Svg + "g",
+                new XAttribute("id", "badge-manual"),
+                new XAttribute("display", "none"),
+                new XAttribute(SvgHmiNamespaces.HmiBind + "display", BuildAnyEqualsDisplayExpr(stateParamName, manualValues)),
+                new XElement(SvgHmiNamespaces.Svg + "rect",
+                    new XAttribute("x", "1"),
+                    new XAttribute("y", "1"),
+                    new XAttribute("width", "22"),
+                    new XAttribute("height", "22"),
+                    new XAttribute("rx", "3"),
+                    new XAttribute("ry", "3"),
+                    new XAttribute("fill", theme.ManualFill),
+                    new XAttribute("stroke", "#FFFFFF"),
+                    new XAttribute("stroke-width", "1.5")),
+                new XElement(SvgHmiNamespaces.Svg + "text",
+                    new XAttribute("x", "12"),
+                    new XAttribute("y", "12.5"),
+                    new XAttribute("font-family", "Arial, Helvetica, sans-serif"),
+                    new XAttribute("font-size", "12"),
+                    new XAttribute("font-weight", "bold"),
+                    new XAttribute("text-anchor", "middle"),
+                    new XAttribute("dominant-baseline", "central"),
+                    new XAttribute("fill", theme.BadgeTextColor),
+                    "M")));
+        }
+
+        if (bypassValues.Count > 0)
+        {
+            badges.Add(new XElement(SvgHmiNamespaces.Svg + "g",
+                new XAttribute("id", "badge-bypass"),
+                new XAttribute("display", "none"),
+                new XAttribute(SvgHmiNamespaces.HmiBind + "display", BuildAnyEqualsDisplayExpr(stateParamName, bypassValues)),
+                new XElement(SvgHmiNamespaces.Svg + "polygon",
+                    new XAttribute("points", "6,1 18,1 24,12 18,23 6,23 0,12"),
+                    new XAttribute("fill", theme.BypassFill),
+                    new XAttribute("stroke", "#FFFFFF"),
+                    new XAttribute("stroke-width", "1.5"),
+                    new XAttribute("stroke-linejoin", "round")),
+                new XElement(SvgHmiNamespaces.Svg + "text",
+                    new XAttribute("x", "12"),
+                    new XAttribute("y", "12.5"),
+                    new XAttribute("font-family", "Arial, Helvetica, sans-serif"),
+                    new XAttribute("font-size", "12"),
+                    new XAttribute("font-weight", "bold"),
+                    new XAttribute("text-anchor", "middle"),
+                    new XAttribute("dominant-baseline", "central"),
+                    new XAttribute("fill", theme.BadgeTextColor),
+                    "B")));
+        }
+
+        root.Add(badges);
+        return true;
+    }
+
+    private static string BuildAnyEqualsDisplayExpr(string paramName, IReadOnlyList<int> values)
+    {
+        string expr = "'none'";
+        for (int i = values.Count - 1; i >= 0; i--)
+        {
+            string fallback = i == values.Count - 1 ? expr : $"({expr})";
+            expr = $"eq(ParamProps.{paramName}, {values[i].ToString(CultureInfo.InvariantCulture)}) ? 'inline' : {fallback}";
+        }
+        return $"{{{{ {expr} }}}}";
     }
 
     private static void UpsertParamDef(XElement selfEl, string name, string type, string defaultValue, List<string> added)

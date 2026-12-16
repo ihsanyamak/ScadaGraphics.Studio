@@ -24,7 +24,7 @@
           <Button Classes="toolbar" Content="Clone Variant" Command="{Binding CloneVariantCommand}" />
           <Border Width="1" Background="#2E3B4E" Margin="4,2" />
           <TextBlock Text="Theme:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" />
-          <ComboBox Width="195" ItemsSource="{Binding AvailableThemes}" SelectedItem="{Binding SelectedTheme}">
+          <ComboBox Width="170" ItemsSource="{Binding AvailableThemes}" SelectedItem="{Binding SelectedTheme}">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="themes:ScadaTheme">
                 <TextBlock Text="{Binding Name}" />
@@ -36,13 +36,14 @@
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <TextBlock Text="SCADA Target:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" />
-          <ComboBox Width="250" ItemsSource="{Binding ScadaTargets}" SelectedItem="{Binding SelectedTarget}">
+          <ComboBox Width="215" ItemsSource="{Binding ScadaTargets}" SelectedItem="{Binding SelectedTarget}">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="vm:ScadaTargetOption">
                 <TextBlock Text="{Binding Label}" />
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
+          <Button Classes="toolbar" Content="Send to TIA Portal" Command="{Binding SendSelectedToTiaPortalCommand}" ToolTip.Tip="Install the current .svghmi widget straight into the running TIA Portal (WinCC RT Prof V20 IndustryGraphicLibrary\Custom or Unified UserFiles\SvgControls) and refresh Dynamic Widgets" />
           <Button Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawSelectedInCitectCommand}" ToolTip.Tip="Draw native editable Citect vector shapes (Fill -> Color enabled) directly into the open Citect Graphics Builder page or symbol" />
           <Button Classes="toolbar" Content="Export Symbol" Click="OnExportSymbolClick" />
           <Button Classes="accent" Content="Deploy Pack" Click="OnExportPackClick" />
@@ -115,17 +116,46 @@
           <!-- TAB 1: Live RTPU Simulator -->
           <TabItem Header="Live .svghmi Simulator">
             <Grid RowDefinitions="Auto,*,Auto" Margin="0,8,0,0">
-              <!-- State & Rotation Quick Bar -->
+              <!-- State Map, State Chips & Rotation Quick Bar -->
               <Border Grid.Row="0" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
-                <StackPanel Spacing="8">
-                  <WrapPanel Orientation="Horizontal">
-                    <TextBlock Text="State:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,8,4" />
-                    <Button Classes="chip" Content="0 Stopped" Command="{Binding SetStateCommand}" CommandParameter="0" Margin="0,0,4,4" />
-                    <Button Classes="chip" Content="1 Running" Command="{Binding SetStateCommand}" CommandParameter="1" Margin="0,0,4,4" />
-                    <Button Classes="chip" Content="2 Fault" Command="{Binding SetStateCommand}" CommandParameter="2" Margin="0,0,4,4" />
-                    <Button Classes="chip" Content="3 Warning" Command="{Binding SetStateCommand}" CommandParameter="3" Margin="0,0,4,4" />
-                    <Button Classes="chip" Content="4 Manual" Command="{Binding SetStateCommand}" CommandParameter="4" Margin="0,0,4,4" />
-                    <Button Classes="chip" Content="5 Bypass" Command="{Binding SetStateCommand}" CommandParameter="5" Margin="0,0,12,4" />
+                <StackPanel Spacing="7">
+                  <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="State Map:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,6,2" />
+                    <ComboBox Width="255" ItemsSource="{Binding AvailableStateMaps}" SelectedItem="{Binding SelectedStateMap}" Margin="0,0,6,2">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="themes:StateColorMap">
+                          <TextBlock Text="{Binding Name}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Classes="chip" Content="Load JSON" Click="OnLoadStateMapClick" Margin="0,0,4,2" ToolTip.Tip="Load a custom state-map.json file (PLC status values, hex colors, optional WinCC flash alternate colors)" />
+                    <Button Classes="chip" Content="Save JSON" Click="OnSaveStateMapClick" Margin="0,0,10,2" ToolTip.Tip="Export the active state-color map as a reusable JSON template" />
+                    <TextBlock Text="{Binding StateMapSummaryText}" VerticalAlignment="Center" FontSize="11" Foreground="#60A5FA" Margin="0,0,0,2" />
+                  </WrapPanel>
+
+                  <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Status:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,8,4" />
+                    <ItemsControl ItemsSource="{Binding QuickStateChips}" Margin="0,0,8,0">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:StateChipItem">
+                          <Button Classes="chip"
+                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApplyStateChipCommand}"
+                                  CommandParameter="{Binding}"
+                                  ToolTip.Tip="{Binding TooltipText}"
+                                  Margin="0,0,4,4">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                              <Border Width="8" Height="8" CornerRadius="4" Background="{Binding SwatchBrush}" BorderBrush="#1E293B" BorderThickness="0.8" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding ChipLabel}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
                     <TextBlock Text="Rotation:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12" Margin="0,0,6,4" />
                     <Button Classes="chip" Content="0°" Command="{Binding SetRotationCommand}" CommandParameter="0" Margin="0,0,3,4" />
@@ -174,8 +204,8 @@
                   <Border Background="#CC0F172A" CornerRadius="4" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10">
                     <TextBlock FontSize="11" Foreground="#E2E8F0">
                       <Run Text="{Binding SelectedSymbol.DisplayName}" FontWeight="Bold" />
-                      <Run Text="  ·  State: " Foreground="#94A3B8" />
-                      <Run Text="{Binding SelectedState}" />
+                      <Run Text="  ·  Status: " Foreground="#94A3B8" />
+                      <Run Text="{Binding SelectedStateBadgeText}" />
                       <Run Text="  ·  Rot: " Foreground="#94A3B8" />
                       <Run Text="{Binding SelectedRotation}" /><Run Text="°" />
                     </TextBlock>
@@ -206,11 +236,13 @@
             </Grid>
           </TabItem>
 
-          <!-- TAB 2: State x Rotation Matrix Preview (6 x 4 = 24 live renders) -->
-          <TabItem Header="State × Rotation Matrix (6×4)">
+          <!-- TAB 2: State x Rotation Matrix Preview -->
+          <TabItem Header="State × Rotation Matrix">
             <DockPanel Margin="0,8,0,0">
               <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-                <Button Classes="toolbar" Content="Refresh 24-Tile Matrix" Command="{Binding RefreshMatrixCommand}" />
+                <Button Classes="toolbar" Content="Refresh Matrix" Command="{Binding RefreshMatrixCommand}" />
+                <TextBlock Text="{Binding StateMapSummaryText}" VerticalAlignment="Center" FontSize="11.5" Foreground="#60A5FA" />
+                <TextBlock Text="·" VerticalAlignment="Center" Foreground="#475569" />
                 <TextBlock Text="{Binding SelectedTarget.DeployHint, StringFormat='Deploy layout: {0}'}" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" />
               </StackPanel>
               <ScrollViewer>
@@ -383,9 +415,9 @@
                 </Grid>
               </Grid>
 
-              <!-- 1-Click Import Selection to Vault / Draw Native Vector in Citect Footer -->
+              <!-- 1-Click Import Selection to Vault / Send to TIA / Draw Native Vector in Citect Footer -->
               <Border Grid.Row="3" Background="#161E29" BorderBrush="#273244" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,6,0,0">
-                <Grid ColumnDefinitions="Auto,155,Auto,*,Auto,Auto" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="Auto,145,Auto,*,Auto,Auto,Auto" VerticalAlignment="Center">
                   <TextBlock Grid.Column="0" Text="Symbol Name:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
                   <TextBox Grid.Column="1" Text="{Binding CadImportSymbolName}" PlaceholderText="e.g. Plansifter_01" FontSize="11.5" Margin="0,0,8,0" />
                   <TextBlock Grid.Column="2" Text="Auto-Bind:" VerticalAlignment="Center" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,6,0" />
@@ -396,8 +428,9 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="4" Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawCadSelectionInCitectCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Draw this CAD crop/block as native Citect vector polygons (Fill -> Color enabled) directly into Citect Graphics Builder" />
-                  <Button Grid.Column="5" Classes="accent" Content="Import to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
+                  <Button Grid.Column="4" Classes="toolbar" Content="Send to TIA" Command="{Binding SendCadSelectionToTiaPortalCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Optimize, apply Auto-Bind, install directly into the running TIA Portal, and refresh Dynamic Widgets" />
+                  <Button Grid.Column="5" Classes="toolbar" Content="Draw in Citect" Command="{Binding DrawCadSelectionInCitectCommand}" IsEnabled="{Binding HasLoadedCad}" Margin="0,0,6,0" ToolTip.Tip="Draw this CAD crop/block as native Citect vector polygons (Fill -> Color enabled) directly into Citect Graphics Builder" />
+                  <Button Grid.Column="6" Classes="accent" Content="Import to Vault" Command="{Binding ImportOptimizedCadToVaultCommand}" IsEnabled="{Binding HasLoadedCad}" />
                 </Grid>
               </Border>
             </Grid>
@@ -436,9 +469,20 @@
                   <TextBlock Classes="section-title" Text="1-CLICK BIND ACTIONS (PORTAL V20 XSD CLEAN)" />
                   <Button Classes="accent" HorizontalAlignment="Stretch" Content="Bind BodyColor (Like WinCC Square BackColor)" Command="{Binding ApplyDirectBodyColorCommand}" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind StrokeColor (Dynamic Line/Outline Color)" Command="{Binding ApplyDirectStrokeColorCommand}" />
+                  <Grid ColumnDefinitions="*,Auto,Auto" VerticalAlignment="Center">
+                    <ComboBox Grid.Column="0" HorizontalAlignment="Stretch" ItemsSource="{Binding AvailableStateMaps}" SelectedItem="{Binding SelectedStateMap}" Margin="0,0,4,0">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="themes:StateColorMap">
+                          <TextBlock Text="{Binding Name}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1" Classes="chip" Content="Load" Click="OnLoadStateMapClick" Margin="0,0,4,0" ToolTip.Tip="Load custom state-map.json" />
+                    <Button Grid.Column="2" Classes="chip" Content="Save" Click="OnSaveStateMapClick" ToolTip.Tip="Save active state-map.json template" />
+                  </Grid>
                   <Grid ColumnDefinitions="*,6,*">
-                    <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="State 0..5 Fill" Command="{Binding ApplyStateFillCommand}" />
-                    <Button Grid.Column="2" Classes="toolbar" HorizontalAlignment="Stretch" Content="State 0..5 Stroke" Command="{Binding ApplyStateStrokeCommand}" />
+                    <Button Grid.Column="0" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateFillLabel}" Command="{Binding ApplyStateFillCommand}" />
+                    <Button Grid.Column="2" Classes="toolbar" HorizontalAlignment="Stretch" Content="{Binding BinderStateStrokeLabel}" Command="{Binding ApplyStateStrokeCommand}" />
                   </Grid>
                   <CheckBox Content="Inject Upright ISA-101 Status Badges (Fault/Warn/Man/Byp)" IsChecked="{Binding BinderAddIsaBadges}" FontSize="11" />
                   <Button Classes="toolbar" HorizontalAlignment="Stretch" Content="Bind FillLevel (0–100% Container Clip Mask)" Command="{Binding ApplyFillLevelClipCommand}" />

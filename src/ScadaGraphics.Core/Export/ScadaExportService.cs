@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using ScadaGraphics.Core.Export.Citect;
 using ScadaGraphics.Core.Export.Emf;
+using ScadaGraphics.Core.Export.TiaPortal;
 using ScadaGraphics.Core.Export.WinCcOa;
 using ScadaGraphics.Core.Rtpu;
 using ScadaGraphics.Core.SvgHmi;
@@ -47,7 +48,10 @@ public sealed record GraphicListEntry(
     int StateValue,
     string StateName,
     int RotationDeg,
-    string RelativeFilePath);
+    string RelativeFilePath,
+    string? FillColorHex = null,
+    int? WinCcColorRefBgr = null,
+    string? FlashAltColorHex = null);
 
 public sealed record ScadaExportReport(
     ScadaTarget Target,
@@ -147,7 +151,7 @@ public static class ScadaExportService
                     WriteText(widgetPath, svghmiXml, outDir, filesWritten);
 
                     ExportStateRotationMatrix(
-                        sym, svghmiXml, states, rotations,
+                        sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "FaceplateGraphics", categoryFolder, sym.Id),
                         outDir, emitSvg: true, emitEmf: true, emitPng: rasterBackend is not null, emitCitectBmp: false,
                         size, scale, pack.CitectBmpMode, chromaColor, matteColor,
@@ -158,7 +162,7 @@ public static class ScadaExportService
                 case ScadaTarget.WinCcRtProfLegacy:
                 {
                     ExportStateRotationMatrix(
-                        sym, svghmiXml, states, rotations,
+                        sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "MyGraphics", categoryFolder, sym.Id),
                         outDir, emitSvg: true, emitEmf: true, emitPng: rasterBackend is not null, emitCitectBmp: false,
                         size, scale, pack.CitectBmpMode, chromaColor, matteColor,
@@ -172,7 +176,7 @@ public static class ScadaExportService
                     WriteText(widgetPath, svghmiXml, outDir, filesWritten);
 
                     ExportStateRotationMatrix(
-                        sym, svghmiXml, states, rotations,
+                        sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "GraCS", "Symbols", categoryFolder, sym.Id),
                         outDir, emitSvg: true, emitEmf: true, emitPng: rasterBackend is not null, emitCitectBmp: false,
                         size, scale, pack.CitectBmpMode, chromaColor, matteColor,
@@ -216,7 +220,7 @@ public static class ScadaExportService
                         warnings.Add($"[{sym.Id}] Citect native vector export emitted 0 vector shapes.");
 
                     ExportStateRotationMatrix(
-                        sym, svghmiXml, states, rotations,
+                        sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "CitectSymbols", categoryFolder, sym.Id),
                         outDir, emitSvg: false, emitEmf: true, emitPng: false, emitCitectBmp: rasterBackend is not null,
                         size, scale: 1, pack.CitectBmpMode, chromaColor, matteColor,
@@ -231,7 +235,7 @@ public static class ScadaExportService
                     WriteText(baseSvgPath, baseSvg, outDir, filesWritten);
 
                     ExportStateRotationMatrix(
-                        sym, svghmiXml, states, rotations,
+                        sym, svghmiXml, states, rotations, theme, pack.CustomStateMap,
                         Path.Combine(outDir, "svg", categoryFolder, sym.Id),
                         outDir, emitSvg: true, emitEmf: false, emitPng: false, emitCitectBmp: false,
                         size, scale: 1, pack.CitectBmpMode, chromaColor, matteColor,
@@ -245,12 +249,22 @@ public static class ScadaExportService
         if (graphicListEntries.Count > 0)
         {
             WriteGraphicListTables(outDir, pack, graphicListEntries, filesWritten);
+            if (pack.CustomStateMap is { IsStandardSequential: false })
+            {
+                WriteText(Path.Combine(outDir, "state-map.json"), pack.CustomStateMap.ToJson(), outDir, filesWritten);
+            }
         }
 
         // Write Citect IGraphicsBuilder2 automation helper script for Classic Citect target
         if (pack.Target == ScadaTarget.CitectClassic)
         {
             WriteCitectImportHelperScript(outDir, pack, graphicListEntries, filesWritten);
+        }
+
+        // Write WinCC RT Professional V20 1-click installer + deployment guide
+        if (pack.Target == ScadaTarget.WinCcRtProfV20)
+        {
+            WriteWinCcRtProfV20DeployAssets(outDir, pack, symbols, filesWritten);
         }
 
         // Write WinCC OA deployment guide
@@ -266,6 +280,7 @@ public static class ScadaExportService
             packName = pack.Name,
             target = pack.Target.ToString(),
             themeId = theme.Id,
+            stateMapId = pack.CustomStateMap?.Id ?? StateColorMapRegistry.SequentialId,
             exportedUtc = DateTime.UtcNow,
             symbolCount = symbols.Count,
             fileCount = filesWritten.Count,
@@ -282,6 +297,8 @@ public static class ScadaExportService
         string svghmiXml,
         List<EquipmentState> states,
         List<int> rotations,
+        ScadaTheme theme,
+        StateColorMap? customStateMap,
         string symbolOutDir,
         string rootOutDir,
         bool emitSvg,
@@ -297,67 +314,200 @@ public static class ScadaExportService
         List<string> filesWritten,
         List<GraphicListEntry> graphicList)
     {
-        foreach (int rot in rotations)
+        bool supportsRotation = svghmiXml.Contains("ParamProps.Rotation", StringComparison.Ordinal);
+        List<int> effectiveRotations = supportsRotation || rotations.Count <= 1
+            ? rotations
+            : [rotations.Contains(0) ? 0 : rotations[0]];
+
+        if (customStateMap is { IsStandardSequential: false, Rules.Count: > 0 })
+        {
+            var colorGroups = customStateMap.GetDistinctColorGroups();
+            string stateParamName = string.IsNullOrWhiteSpace(customStateMap.ParameterName)
+                ? "Status"
+                : customStateMap.ParameterName;
+            bool bindsCustomParam = svghmiXml.Contains($"ParamProps.{stateParamName}", StringComparison.Ordinal);
+
+            foreach (int rot in effectiveRotations)
+            {
+                var primaryRelByHex = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (colorHex, repRule, _) in colorGroups)
+                {
+                    var overrides = new Dictionary<string, RtpuValue>(StringComparer.Ordinal)
+                    {
+                        [stateParamName] = RtpuValue.FromNumber(repRule.Value),
+                        ["Rotation"] = RtpuValue.FromNumber(rot)
+                    };
+
+                    if (!bindsCustomParam && HmiColor.TryParse(colorHex, out HmiColor c))
+                    {
+                        RtpuValue colorVal = RtpuValue.FromColor(c);
+                        overrides["BodyColor"] = colorVal;
+                        overrides["StrokeColor"] = colorVal;
+                        overrides["BasicColor"] = colorVal;
+                        overrides["State"] = RtpuValue.FromNumber(0);
+                        overrides["StoppedColor"] = colorVal;
+                        overrides["RunningColor"] = colorVal;
+                        overrides["FaultColor"] = colorVal;
+                        overrides["WarningColor"] = colorVal;
+                        overrides["ManualColor"] = colorVal;
+                        overrides["BypassColor"] = colorVal;
+                    }
+
+                    string evalSvg = RtpuSvgSimulator.EvaluateToStandardSvg(svghmiXml, overrides);
+                    string shortCode = SanitizePathSegment(
+                        string.IsNullOrWhiteSpace(repRule.ShortCode) ? $"v{repRule.Value}" : repRule.ShortCode).ToLowerInvariant();
+                    string hexTag = colorHex.TrimStart('#').ToLowerInvariant();
+                    string stem = $"{sym.Id}_{shortCode}_{hexTag}_r{rot}";
+
+                    string primaryRel = EmitMatrixGraphicFiles(
+                        evalSvg, symbolOutDir, rootOutDir, stem,
+                        emitSvg, emitEmf, emitPng, emitCitectBmp,
+                        size, scale, citectMode, chromaColor, matteColor,
+                        rasterBackend, filesWritten);
+
+                    primaryRelByHex[colorHex] = primaryRel;
+                }
+
+                foreach (StateColorRule rule in customStateMap.Rules)
+                {
+                    graphicList.Add(new GraphicListEntry(
+                        sym.Id,
+                        sym.DisplayName,
+                        rule.Value,
+                        rule.Name,
+                        rot,
+                        primaryRelByHex[rule.NormalizedFillHex],
+                        rule.NormalizedFillHex,
+                        rule.WinCcColorRefBgr,
+                        rule.Flashes ? rule.FlashAltColorHex : null));
+                }
+            }
+
+            return;
+        }
+
+        bool bindsStandardState = svghmiXml.Contains("ParamProps.State", StringComparison.Ordinal);
+
+        foreach (int rot in effectiveRotations)
         {
             foreach (EquipmentState st in states)
             {
+                string stateHex = ResolveThemeFillForState(theme, st);
+                HmiColor stateColor = HmiColor.TryParse(stateHex, out HmiColor parsedColor)
+                    ? parsedColor
+                    : HmiColor.FromRgb(192, 192, 192);
+                int bgr = stateColor.R | (stateColor.G << 8) | (stateColor.B << 16);
+
                 var overrides = new Dictionary<string, RtpuValue>(StringComparer.Ordinal)
                 {
                     ["State"] = RtpuValue.FromNumber((int)st),
                     ["Rotation"] = RtpuValue.FromNumber(rot)
                 };
 
+                if (!bindsStandardState)
+                {
+                    RtpuValue colorVal = RtpuValue.FromColor(stateColor);
+                    overrides["BodyColor"] = colorVal;
+                    overrides["StrokeColor"] = colorVal;
+                    overrides["BasicColor"] = colorVal;
+                }
+
                 string evalSvg = RtpuSvgSimulator.EvaluateToStandardSvg(svghmiXml, overrides);
                 string stem = $"{sym.Id}_s{(int)st}_{EquipmentStateInfo.GetShortCode(st).ToLowerInvariant()}_r{rot}";
-                string primaryRel = string.Empty;
-
-                if (emitSvg)
-                {
-                    string p = Path.Combine(symbolOutDir, $"{stem}.svg");
-                    WriteText(p, evalSvg, rootOutDir, filesWritten);
-                    if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
-                }
-
-                if (emitEmf)
-                {
-                    byte[] emf = SvgToEmfConverter.Convert(evalSvg);
-                    string p = Path.Combine(symbolOutDir, $"{stem}.emf");
-                    WriteBytes(p, emf, rootOutDir, filesWritten);
-                    if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
-                }
-
-                if (emitPng && rasterBackend is not null)
-                {
-                    byte[] png = rasterBackend.RenderPng(evalSvg, size, size, background: null, scale: scale);
-                    string p = Path.Combine(symbolOutDir, $"{stem}.png");
-                    WriteBytes(p, png, rootOutDir, filesWritten);
-                    if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
-                }
-
-                if (emitCitectBmp && rasterBackend is not null)
-                {
-                    HmiColor keyOrMatte = citectMode == CitectBmpMode.ChromaKeyNonAa ? chromaColor : matteColor;
-                    byte[] bmp = rasterBackend.RenderCitectBmp(evalSvg, size, size, citectMode, keyOrMatte);
-                    string p = Path.Combine(symbolOutDir, $"{stem}.bmp");
-                    WriteBytes(p, bmp, rootOutDir, filesWritten);
-                    primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
-                }
+                string primaryRel = EmitMatrixGraphicFiles(
+                    evalSvg, symbolOutDir, rootOutDir, stem,
+                    emitSvg, emitEmf, emitPng, emitCitectBmp,
+                    size, scale, citectMode, chromaColor, matteColor,
+                    rasterBackend, filesWritten);
 
                 graphicList.Add(new GraphicListEntry(
-                    sym.Id, sym.DisplayName, (int)st, EquipmentStateInfo.GetDisplayName(st), rot, primaryRel));
+                    sym.Id,
+                    sym.DisplayName,
+                    (int)st,
+                    EquipmentStateInfo.GetDisplayName(st),
+                    rot,
+                    primaryRel,
+                    stateColor.ToHexRgb(),
+                    bgr));
             }
         }
     }
+
+    private static string EmitMatrixGraphicFiles(
+        string evalSvg,
+        string symbolOutDir,
+        string rootOutDir,
+        string stem,
+        bool emitSvg,
+        bool emitEmf,
+        bool emitPng,
+        bool emitCitectBmp,
+        int size,
+        int scale,
+        CitectBmpMode citectMode,
+        HmiColor chromaColor,
+        HmiColor matteColor,
+        IRasterExportBackend? rasterBackend,
+        List<string> filesWritten)
+    {
+        string primaryRel = string.Empty;
+
+        if (emitSvg)
+        {
+            string p = Path.Combine(symbolOutDir, $"{stem}.svg");
+            WriteText(p, evalSvg, rootOutDir, filesWritten);
+            if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
+        }
+
+        if (emitEmf)
+        {
+            byte[] emf = SvgToEmfConverter.Convert(evalSvg);
+            string p = Path.Combine(symbolOutDir, $"{stem}.emf");
+            WriteBytes(p, emf, rootOutDir, filesWritten);
+            if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
+        }
+
+        if (emitPng && rasterBackend is not null)
+        {
+            byte[] png = rasterBackend.RenderPng(evalSvg, size, size, background: null, scale: scale);
+            string p = Path.Combine(symbolOutDir, $"{stem}.png");
+            WriteBytes(p, png, rootOutDir, filesWritten);
+            if (string.IsNullOrEmpty(primaryRel)) primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
+        }
+
+        if (emitCitectBmp && rasterBackend is not null)
+        {
+            HmiColor keyOrMatte = citectMode == CitectBmpMode.ChromaKeyNonAa ? chromaColor : matteColor;
+            byte[] bmp = rasterBackend.RenderCitectBmp(evalSvg, size, size, citectMode, keyOrMatte);
+            string p = Path.Combine(symbolOutDir, $"{stem}.bmp");
+            WriteBytes(p, bmp, rootOutDir, filesWritten);
+            primaryRel = Path.GetRelativePath(rootOutDir, p).Replace('\\', '/');
+        }
+
+        return primaryRel;
+    }
+
+    private static string ResolveThemeFillForState(ScadaTheme theme, EquipmentState state) => state switch
+    {
+        EquipmentState.Running => theme.RunningFill,
+        EquipmentState.Fault => theme.FaultFill,
+        EquipmentState.Warning => theme.WarningFill,
+        EquipmentState.Manual => theme.ManualFill,
+        EquipmentState.Bypass => theme.BypassFill,
+        _ => theme.StoppedFill
+    };
 
     private static void WriteGraphicListTables(
         string outDir, ProjectExportPack pack, List<GraphicListEntry> entries, List<string> filesWritten)
     {
         // CSV
         var csv = new StringBuilder();
-        csv.AppendLine("SymbolId,DisplayName,StateValue,StateName,RotationDeg,FilePath");
+        csv.AppendLine("SymbolId,DisplayName,StateValue,StateName,RotationDeg,FillColorHex,WinCcColorRefBgr,FlashAltColorHex,FilePath");
         foreach (GraphicListEntry e in entries)
         {
-            csv.AppendLine($"{EscapeCsv(e.SymbolId)},{EscapeCsv(e.DisplayName)},{e.StateValue},{EscapeCsv(e.StateName)},{e.RotationDeg},{EscapeCsv(e.RelativeFilePath)}");
+            csv.AppendLine(
+                $"{EscapeCsv(e.SymbolId)},{EscapeCsv(e.DisplayName)},{e.StateValue},{EscapeCsv(e.StateName)},{e.RotationDeg},{EscapeCsv(e.FillColorHex ?? string.Empty)},{(e.WinCcColorRefBgr.HasValue ? e.WinCcColorRefBgr.Value.ToString() : string.Empty)},{EscapeCsv(e.FlashAltColorHex ?? string.Empty)},{EscapeCsv(e.RelativeFilePath)}");
         }
         WriteText(Path.Combine(outDir, "graphic-lists.csv"), csv.ToString(), outDir, filesWritten);
 
@@ -371,12 +521,19 @@ public static class ScadaExportService
         md.AppendLine();
         md.AppendLine($"- **Target:** `{pack.Target}`");
         md.AppendLine($"- **Theme:** `{pack.ThemeId}`");
+        if (pack.CustomStateMap is { IsStandardSequential: false } cm)
+        {
+            md.AppendLine($"- **State Map:** `{cm.Name}` (`ParamProps.{cm.ParameterName}`, {cm.Rules.Count} rules deduplicated into {cm.GetDistinctColorGroups().Count} unique colors)");
+        }
         md.AppendLine();
-        md.AppendLine("| Symbol ID | State Value | State | Rotation | Asset File |");
-        md.AppendLine("| :--- | ---: | :--- | ---: | :--- |");
+        md.AppendLine("| Symbol ID | State Value | State | Color | WinCC BGR | Flash Alt | Rotation | Asset File |");
+        md.AppendLine("| :--- | ---: | :--- | :--- | ---: | :--- | ---: | :--- |");
         foreach (GraphicListEntry e in entries)
         {
-            md.AppendLine($"| `{e.SymbolId}` | {e.StateValue} | {e.StateName} | {e.RotationDeg}° | `{e.RelativeFilePath}` |");
+            string bgrStr = e.WinCcColorRefBgr.HasValue ? e.WinCcColorRefBgr.Value.ToString() : "-";
+            string flashStr = !string.IsNullOrWhiteSpace(e.FlashAltColorHex) ? $"`{e.FlashAltColorHex}`" : "-";
+            string colorStr = !string.IsNullOrWhiteSpace(e.FillColorHex) ? $"`{e.FillColorHex}`" : "-";
+            md.AppendLine($"| `{e.SymbolId}` | {e.StateValue} | {e.StateName} | {colorStr} | {bgrStr} | {flashStr} | {e.RotationDeg}° | `{e.RelativeFilePath}` |");
         }
         WriteText(Path.Combine(outDir, "graphic-lists.md"), md.ToString(), outDir, filesWritten);
     }
@@ -417,6 +574,39 @@ public static class ScadaExportService
         }
         sb.AppendLine("WScript.Echo \"Imported \" & " + entries.Count + " & \" bitmap symbols into Citect library.\"");
         WriteText(Path.Combine(outDir, "import-citect.vbs"), sb.ToString(), outDir, filesWritten);
+    }
+
+    private static void WriteWinCcRtProfV20DeployAssets(
+        string outDir, ProjectExportPack pack, IReadOnlyList<VaultSymbolEntry> symbols, List<string> filesWritten)
+    {
+        WriteText(
+            Path.Combine(outDir, "install-to-tia-v20-rtprof.cmd"),
+            TiaPortalDeployPlanner.BuildRtProfV20BatchInstallScript(),
+            outDir,
+            filesWritten);
+
+        var md = new StringBuilder();
+        md.AppendLine($"# SIMATIC WinCC RT Professional V20 Dynamic SVG Deployment — {pack.Name}");
+        md.AppendLine();
+        md.AppendLine("## Quick Install (Recommended)");
+        md.AppendLine("1. Right-click `install-to-tia-v20-rtprof.cmd` and select **Run as administrator** (or click **Send to TIA Portal** inside `ScadaGraphics.Studio`).");
+        md.AppendLine("2. This copies all `DynamicWidgets/**/*.svghmi` files into:");
+        md.AppendLine("   `C:\\Program Files\\Siemens\\Automation\\Portal V20\\Data\\Hmi\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\Custom\\`");
+        md.AppendLine("3. Open a WinCC RT Professional screen in TIA Portal V20, click **Refresh** in **Toolbox -> Dynamic Widgets**, and drag your widget from **IndustryGraphicLibrary -> Custom**.");
+        md.AppendLine();
+        md.AppendLine("## Why `IndustryGraphicLibrary\\Custom\\` instead of `UserFiles\\`?");
+        md.AppendLine("- WinCC Unified scans `<Project>\\UserFiles\\SvgControls\\`, whereas WinCC RT Professional V20.0's `SvgHmiView` screen designer and `SVGHMIViewGenerator` compiler resolve `DynamicSVGHMIFilePath` from `<Portal V20>\\Data\\Hmi\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\<Category>\\`.");
+        md.AppendLine("- When compiling the WinCC RT Professional project, TIA Portal automatically copies used `.svghmi` widgets into Runtime `GraCS\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\Custom\\`.");
+        md.AppendLine();
+        md.AppendLine("## Faceplate Graphics");
+        md.AppendLine("- WinCC RT Professional V20 does not expose dynamic SVG properties on Faceplate interfaces; use `FaceplateGraphics/` with `graphic-lists.{csv,json,md}` for Faceplates.");
+        if (pack.CustomStateMap is { IsStandardSequential: false } cm)
+        {
+            md.AppendLine($"- Active State Map: **{cm.Name}** (`ParamProps.{cm.ParameterName}`) — {cm.Rules.Count} PLC status values deduplicated into **{cm.GetDistinctColorGroups().Count}** unique color graphics (see `state-map.json` and `graphic-lists.md` for WinCC `COLORREF` BGR integers & flash rules).");
+        }
+        md.AppendLine();
+        md.AppendLine($"Exported **{symbols.Count}** symbol(s).");
+        WriteText(Path.Combine(outDir, "README-wincc-rtprof-v20.md"), md.ToString(), outDir, filesWritten);
     }
 
     private static void WriteWinCcOaDeployGuide(

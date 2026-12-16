@@ -75,6 +75,7 @@ public sealed class ProjectExportPack
     public string ThemeId { get; set; } = "isa101";
     public SvgHmiDtdVersion DtdVersion { get; set; } = SvgHmiDtdVersion.Svg14;
     public List<EquipmentState> States { get; set; } = [.. EquipmentStateInfo.AllStates];
+    public StateColorMap? CustomStateMap { get; set; }
     public List<int> Rotations { get; set; } = [0, 90, 180, 270];
     public int RasterSize { get; set; } = 128;
     public int RasterScale { get; set; } = 2;

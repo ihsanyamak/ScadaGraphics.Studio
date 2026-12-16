@@ -465,6 +465,12 @@ public static class CliApplication
             ? ScadaThemeRegistry.Resolve(th)
             : null;
 
+        if (opts.TryGetValue("state-map", out string? stateMapStr) && !string.IsNullOrWhiteSpace(stateMapStr))
+        {
+            StateColorMap map = StateColorMapRegistry.Resolve(stateMapStr, themeOverride);
+            pack.CustomStateMap = map.IsStandardSequential ? null : map;
+        }
+
         var renderer = new SkiaSvgRenderer();
         ScadaExportReport report = ScadaExportService.ExportPack(vault, pack, outDir, renderer, themeOverride);
 
@@ -560,9 +566,16 @@ public static class CliApplication
         ScadaTheme theme = ScadaThemeRegistry.Resolve(opts.GetValueOrDefault("theme") ?? "isa101");
         string widgetName = Path.GetFileNameWithoutExtension(filePath);
 
-        if (opts.TryGetValue("bind", out string? bindStr) && !string.IsNullOrWhiteSpace(bindStr))
+        StateColorMap? customStateMap = opts.TryGetValue("state-map", out string? cadMapStr) && !string.IsNullOrWhiteSpace(cadMapStr)
+            ? StateColorMapRegistry.Resolve(cadMapStr, theme)
+            : null;
+
+        if ((opts.TryGetValue("bind", out string? bindStr) && !string.IsNullOrWhiteSpace(bindStr)) ||
+            customStateMap is { IsStandardSequential: false })
         {
-            DynamicBindMode mode = ParseBindMode(bindStr);
+            DynamicBindMode mode = !string.IsNullOrWhiteSpace(bindStr)
+                ? ParseBindMode(bindStr)
+                : DynamicBindMode.StateColorFill;
             string? explicitTarget = opts.GetValueOrDefault("target");
             bool targetSilhouetteOnly = string.IsNullOrWhiteSpace(explicitTarget) &&
                 outputXml.Contains("id=\"layer-body-silhouette\"", StringComparison.Ordinal) &&
@@ -579,6 +592,7 @@ public static class CliApplication
                 DefaultColorHex = opts.GetValueOrDefault("color"),
                 AddIsaStatusBadges = opts.ContainsKey("badges"),
                 Theme = theme,
+                CustomStateMap = customStateMap is { IsStandardSequential: false } ? customStateMap : null,
                 WidgetName = widgetName,
                 DtdVersion = ParseDtd(opts.GetValueOrDefault("dtd"))
             });
@@ -711,10 +725,14 @@ public static class CliApplication
             return 0;
         }
 
-        string modeStr = opts.GetValueOrDefault("mode") ?? "body-color";
+        ScadaTheme theme = ScadaThemeRegistry.Resolve(opts.GetValueOrDefault("theme") ?? "isa101");
+        StateColorMap? customStateMap = opts.TryGetValue("state-map", out string? bindMapStr) && !string.IsNullOrWhiteSpace(bindMapStr)
+            ? StateColorMapRegistry.Resolve(bindMapStr, theme)
+            : null;
+        string modeStr = opts.GetValueOrDefault("mode")
+            ?? (customStateMap is { IsStandardSequential: false } ? "state-fill" : "body-color");
         DynamicBindMode mode = ParseBindMode(modeStr);
         var (targetKind, targetSel) = ParseBindTarget(opts.GetValueOrDefault("target"));
-        ScadaTheme theme = ScadaThemeRegistry.Resolve(opts.GetValueOrDefault("theme") ?? "isa101");
 
         DynamicBindResult result = SvgDynamicBinder.ApplyBinding(xml, new DynamicBindOptions
         {
@@ -725,6 +743,7 @@ public static class CliApplication
             DefaultColorHex = opts.GetValueOrDefault("color"),
             AddIsaStatusBadges = opts.ContainsKey("badges"),
             Theme = theme,
+            CustomStateMap = customStateMap is { IsStandardSequential: false } ? customStateMap : null,
             WidgetName = Path.GetFileNameWithoutExtension(filePath),
             DtdVersion = ParseDtd(opts.GetValueOrDefault("dtd"))
         });
@@ -905,16 +924,16 @@ public static class CliApplication
         stdout.WriteLine("  lint <file.svg|.svghmi> [--widget] [--fix] [--out <fixed-file>] [--json]");
         stdout.WriteLine("  cad-import <file.dwg|.dxf> [--inspect] [--block <name>] [--layers <l1,l2>] [--exclude-layers <l1,l2>]");
         stdout.WriteLine("             [--no-filter-noisy] [--tolerance 0.5] [--min-feature 0.35] [--decimals 1] [--no-merge] [--solid-body]");
-        stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--badges]");
+        stdout.WriteLine("             [--bind body-color|stroke-color|state-fill|state-stroke|fill-level] [--state-map standard|bitmask|<map.json>] [--badges]");
         stdout.WriteLine("             [--vault <dir>] --out <file.svg|.svghmi|.xml|.vbs>");
         stdout.WriteLine("  bind <file.svg|.svghmi|.dxf|.dwg> [--inspect] --mode body-color|stroke-color|state-fill|state-stroke|fill-level");
         stdout.WriteLine("       [--target all|layer:<id>|fill:<#hex>|stroke:<#hex>|id:<id>] [--param <name>] [--color <#hex>]");
-        stdout.WriteLine("       [--badges] [--theme <id>] --out <file.svghmi>");
+        stdout.WriteLine("       [--state-map standard|bitmask|<map.json>] [--badges] [--theme <id>] --out <file.svghmi>");
         stdout.WriteLine("  vault init <dir> [--name <name>] [--theme isa101] [--no-seed]");
         stdout.WriteLine("  vault list <dir> [--search <q>] [--category <cat>] [--json]");
         stdout.WriteLine("  vault import <dir> <file.svg|.svghmi|.dxf|.dwg> [--id <id>] [--category <cat>] [--widget]");
         stdout.WriteLine("  build <vault-dir> [--pack <pack-id|pack.json>]");
         stdout.WriteLine("        [--target wincc-unified|wincc-rtprof|wincc-rtprof-legacy|wincc-classic|wincc-oa|citect|ignition]");
-        stdout.WriteLine("        [--theme <id|path>] [--citect-mode chroma|matte] [--size 128] --out <dir>");
+        stdout.WriteLine("        [--theme <id|path>] [--state-map standard|bitmask|<map.json>] [--citect-mode chroma|matte] [--size 128] --out <dir>");
     }
 }

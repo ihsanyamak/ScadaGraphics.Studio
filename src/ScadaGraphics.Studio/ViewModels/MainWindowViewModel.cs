@@ -50,6 +50,25 @@ public sealed record ScadaTargetOption(ScadaTarget Target, string Label, string 
 
 public sealed record CadAutoBindOption(string Label, DynamicBindMode? Mode, bool AddBadges);
 
+public sealed class StateChipItem
+{
+    public StateColorRule Rule { get; }
+    public int Value => Rule.Value;
+    public string ChipLabel => Rule.Flashes ? $"{Rule.Value} {Rule.Name} *" : $"{Rule.Value} {Rule.Name}";
+    public string TooltipText => Rule.Flashes
+        ? $"{Rule.Value}: {Rule.Name} — {Rule.NormalizedFillHex} (WinCC BGR {Rule.WinCcColorRefBgr}, Flashes ↔ {Rule.FlashAltColorHex})"
+        : $"{Rule.Value}: {Rule.Name} — {Rule.NormalizedFillHex} (WinCC BGR {Rule.WinCcColorRefBgr})";
+    public IBrush SwatchBrush { get; }
+
+    public StateChipItem(StateColorRule rule)
+    {
+        Rule = rule;
+        SwatchBrush = Color.TryParse(rule.NormalizedFillHex, out Color c)
+            ? new SolidColorBrush(c)
+            : new SolidColorBrush(Color.Parse("#C0C0C0"));
+    }
+}
+
 public sealed class BindableTargetItem
 {
     public BindableTargetInfo Info { get; }
@@ -114,6 +133,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<VaultSymbolEntry> FilteredSymbols { get; } = [];
     public ObservableCollection<ProjectExportPack> VaultPacks { get; } = [];
     public ObservableCollection<ScadaTheme> AvailableThemes { get; } = [];
+    public ObservableCollection<StateColorMap> AvailableStateMaps { get; } = [];
+    public ObservableCollection<StateChipItem> QuickStateChips { get; } = [];
     public ObservableCollection<EditableParamItem> Parameters { get; } = [];
     public ObservableCollection<LintDiagnostic> LintDiagnostics { get; } = [];
     public ObservableCollection<MatrixTileItem> MatrixTiles { get; } = [];
@@ -130,7 +151,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public IReadOnlyList<ScadaTargetOption> ScadaTargets { get; } =
     [
         new(ScadaTarget.WinCcUnified, "WinCC Unified (TIA V16-V20+)", "UserFiles/SvgControls/<Category>/*.svghmi"),
-        new(ScadaTarget.WinCcRtProfV20, "WinCC RT Prof V20 (Dynamic + Faceplates)", "DynamicWidgets/*.svghmi + Faceplate Graphic Lists"),
+        new(ScadaTarget.WinCcRtProfV20, "WinCC RT Prof V20 (Dynamic + Faceplates)", "Portal V20\\Data\\Hmi\\RTProfSvgHmiControls\\IndustryGraphicLibrary\\Custom\\*.svghmi + Faceplates"),
         new(ScadaTarget.WinCcRtProfLegacy, "WinCC RT Prof V15-18 / Comfort", "MyGraphics/* (.svg/.emf/.png + Graphic List CSV/JSON/MD)"),
         new(ScadaTarget.WinCcClassic, "WinCC Classic (V7.5 SP2 / V8.0)", "GraCS/SVGLibrary/*.svghmi + GraCS/Symbols/*.emf/.png"),
         new(ScadaTarget.WinCcOa, "WinCC OA (Native XML Panels + CTRL)", "panels/objects/*.xml + scripts/libs/*_dpConnect.ctl + pictures/svg/*.svg"),
@@ -143,8 +164,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new("Static Optimized SVG/Widget", null, false),
         new("1-Click BodyColor (WinCC Square BackColor)", DynamicBindMode.DirectBodyColor, false),
         new("1-Click StrokeColor (CAD Wireframe Color)", DynamicBindMode.DirectStrokeColor, false),
-        new("1-Click State (0..5) Fill + ISA-101 Badges", DynamicBindMode.StateColorFill, true),
-        new("1-Click State (0..5) Stroke + ISA-101 Badges", DynamicBindMode.StateColorStroke, true)
+        new("1-Click Active State Map (Fill)", DynamicBindMode.StateColorFill, false),
+        new("1-Click Active State Map (Fill + ISA-101 Badges)", DynamicBindMode.StateColorFill, true),
+        new("1-Click Active State Map (Stroke + ISA-101 Badges)", DynamicBindMode.StateColorStroke, true)
     ];
 
     public IReadOnlyList<int> CadDecimalOptions { get; } = [0, 1, 2, 3];
@@ -159,6 +181,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private ProjectExportPack? _selectedPack;
 
     [ObservableProperty] private ScadaTheme _selectedTheme = ScadaThemeRegistry.Isa101;
+    [ObservableProperty] private StateColorMap _selectedStateMap = null!;
+    [ObservableProperty] private int _selectedStateValue = 1;
+    [ObservableProperty] private string _selectedStateBadgeText = "1 Running";
+    [ObservableProperty] private string _stateMapSummaryText = string.Empty;
+    [ObservableProperty] private string _binderStateFillLabel = "State 0..5 Fill";
+    [ObservableProperty] private string _binderStateStrokeLabel = "State 0..5 Stroke";
     [ObservableProperty] private ScadaTargetOption _selectedTarget;
     [ObservableProperty] private SvgHmiDtdVersion _selectedDtdVersion = SvgHmiDtdVersion.Svg14;
 
@@ -245,6 +273,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _selectedCadAutoBind = CadAutoBindOptions[1]; // Default: 1-Click BodyColor!
         foreach (ScadaTheme t in ScadaThemeRegistry.BuiltInThemes)
             AvailableThemes.Add(t);
+        foreach (StateColorMap m in StateColorMapRegistry.CreateBuiltInMaps(SelectedTheme))
+            AvailableStateMaps.Add(m);
+        _selectedStateMap = AvailableStateMaps[0];
+        RebuildQuickStateChips();
 
         string defaultVaultDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -282,6 +314,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AvailableThemes.Add(loaded);
         SelectedTheme = loaded;
         StatusMessage = $"Loaded custom theme '{loaded.Name}' from {Path.GetFileName(themeJsonPath)}.";
+    }
+
+    public void LoadCustomStateMapFile(string stateMapJsonPath)
+    {
+        StateColorMap loaded = StateColorMap.LoadFromFile(stateMapJsonPath);
+        StateColorMap? existing = AvailableStateMaps.FirstOrDefault(m => m.Id.Equals(loaded.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+            AvailableStateMaps.Remove(existing);
+        AvailableStateMaps.Add(loaded);
+        SelectedStateMap = loaded;
+        StatusMessage = $"Loaded state-color map '{loaded.Name}' ({loaded.Rules.Count} rules, {loaded.GetDistinctColorGroups().Count} unique colors) from {Path.GetFileName(stateMapJsonPath)}.";
+    }
+
+    public void SaveCurrentStateMapFile(string stateMapJsonPath)
+    {
+        SelectedStateMap.SaveToFile(stateMapJsonPath);
+        StatusMessage = $"Saved state-color map '{SelectedStateMap.Name}' to {Path.GetFileName(stateMapJsonPath)}.";
     }
 
     public void ImportExternalFiles(IReadOnlyList<string> filePaths)
@@ -519,67 +568,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            string baseName = SanitizeCadSymbolName(CadImportSymbolName);
-            if (string.IsNullOrWhiteSpace(baseName))
-            {
-                baseName = Path.GetFileNameWithoutExtension(_loadedCad.Summary.FileName);
-                if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
-                    !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
-                {
-                    baseName = $"{baseName}-{SelectedCadBlock.Name}";
-                }
-                else if (ActiveCadCropBounds.HasValue)
-                {
-                    baseName = $"{baseName}-Crop";
-                }
-            }
-
-            string finalXml = _lastCadResult.SvgXml;
-            bool bound = false;
-            string bindFallbackNote = string.Empty;
-            if (SelectedCadAutoBind.Mode is DynamicBindMode mode)
-            {
-                bool targetSilhouetteOnly =
-                    finalXml.Contains("id=\"layer-body-silhouette\"", StringComparison.Ordinal) &&
-                    mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill;
-
-                DynamicBindResult bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
-                {
-                    Mode = mode,
-                    TargetKind = targetSilhouetteOnly ? BindTargetKind.LayerOrGroup : BindTargetKind.AllShapes,
-                    TargetSelector = targetSilhouetteOnly ? "layer-body-silhouette" : null,
-                    AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
-                    Theme = SelectedTheme,
-                    WidgetName = baseName,
-                    DtdVersion = SelectedDtdVersion
-                });
-
-                // Pure open wireframe CAD drawings have no closed fill area: automatically fall back to Stroke mode
-                if (bindRes.BoundElementCount == 0 &&
-                    mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill)
-                {
-                    DynamicBindMode strokeMode = mode == DynamicBindMode.DirectBodyColor
-                        ? DynamicBindMode.DirectStrokeColor
-                        : DynamicBindMode.StateColorStroke;
-                    bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
-                    {
-                        Mode = strokeMode,
-                        TargetKind = BindTargetKind.AllShapes,
-                        AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
-                        Theme = SelectedTheme,
-                        WidgetName = baseName,
-                        DtdVersion = SelectedDtdVersion
-                    });
-                    if (bindRes.BoundElementCount > 0)
-                        bindFallbackNote = $" (wireframe fallback: {strokeMode})";
-                }
-
-                if (bindRes.BoundElementCount > 0)
-                {
-                    finalXml = bindRes.BoundXml;
-                    bound = true;
-                }
-            }
+            string finalXml = BuildBoundCadSvgHmi(out string baseName, out bool bound, out string bindFallbackNote);
 
             CadImportStats st = _lastCadResult.Stats;
             string deltaStr = FormatDeltaPercent(st.SizeReductionPercent);
@@ -608,6 +597,75 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             StatusMessage = $"CAD vault import failed: {ex.Message}";
         }
+    }
+
+    private string BuildBoundCadSvgHmi(out string baseName, out bool bound, out string bindFallbackNote)
+    {
+        baseName = SanitizeCadSymbolName(CadImportSymbolName);
+        if (string.IsNullOrWhiteSpace(baseName))
+        {
+            baseName = Path.GetFileNameWithoutExtension(_loadedCad!.Summary.FileName);
+            if (!string.IsNullOrWhiteSpace(SelectedCadBlock?.Name) &&
+                !SelectedCadBlock.Name.Equals(CadImporter.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            {
+                baseName = $"{baseName}-{SelectedCadBlock.Name}";
+            }
+            else if (ActiveCadCropBounds.HasValue)
+            {
+                baseName = $"{baseName}-Crop";
+            }
+        }
+
+        string finalXml = _lastCadResult!.SvgXml;
+        bound = false;
+        bindFallbackNote = string.Empty;
+        if (SelectedCadAutoBind.Mode is DynamicBindMode mode)
+        {
+            bool targetSilhouetteOnly =
+                finalXml.Contains("id=\"layer-body-silhouette\"", StringComparison.Ordinal) &&
+                mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill;
+
+            DynamicBindResult bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
+            {
+                Mode = mode,
+                TargetKind = targetSilhouetteOnly ? BindTargetKind.LayerOrGroup : BindTargetKind.AllShapes,
+                TargetSelector = targetSilhouetteOnly ? "layer-body-silhouette" : null,
+                AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
+                Theme = SelectedTheme,
+                CustomStateMap = SelectedStateMap.IsStandardSequential ? null : SelectedStateMap,
+                WidgetName = baseName,
+                DtdVersion = SelectedDtdVersion
+            });
+
+            // Pure open wireframe CAD drawings have no closed fill area: automatically fall back to Stroke mode
+            if (bindRes.BoundElementCount == 0 &&
+                mode is DynamicBindMode.DirectBodyColor or DynamicBindMode.StateColorFill)
+            {
+                DynamicBindMode strokeMode = mode == DynamicBindMode.DirectBodyColor
+                    ? DynamicBindMode.DirectStrokeColor
+                    : DynamicBindMode.StateColorStroke;
+                bindRes = SvgDynamicBinder.ApplyBinding(finalXml, new DynamicBindOptions
+                {
+                    Mode = strokeMode,
+                    TargetKind = BindTargetKind.AllShapes,
+                    AddIsaStatusBadges = SelectedCadAutoBind.AddBadges,
+                    Theme = SelectedTheme,
+                    CustomStateMap = SelectedStateMap.IsStandardSequential ? null : SelectedStateMap,
+                    WidgetName = baseName,
+                    DtdVersion = SelectedDtdVersion
+                });
+                if (bindRes.BoundElementCount > 0)
+                    bindFallbackNote = $" (wireframe fallback: {strokeMode})";
+            }
+
+            if (bindRes.BoundElementCount > 0)
+            {
+                finalXml = bindRes.BoundXml;
+                bound = true;
+            }
+        }
+
+        return finalXml;
     }
 
     private CadImportOptions BuildCadImportOptions(bool includeCrop)
@@ -786,6 +844,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 TargetKind = kind,
                 TargetSelector = selector,
                 Theme = SelectedTheme,
+                CustomStateMap = SelectedStateMap.IsStandardSequential ? null : SelectedStateMap,
                 AddIsaStatusBadges = BinderAddIsaBadges,
                 WidgetName = SelectedSymbol.DisplayName,
                 DtdVersion = SelectedDtdVersion
@@ -810,6 +869,62 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             BinderStatusText = $"Bind error: {ex.Message}";
             StatusMessage = $"Dynamic binding failed: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task SendSelectedToTiaPortalAsync()
+    {
+        if (SelectedCenterTabIndex == 2 && _loadedCad is not null && _lastCadResult is not null && _lastCadResult.Stats.OutputElementCount > 0)
+        {
+            await SendCadSelectionToTiaPortalAsync();
+            return;
+        }
+
+        if (SelectedSymbol is null || string.IsNullOrWhiteSpace(SvgHmiXml))
+        {
+            StatusMessage = "Select a symbol or load/crop a CAD drawing before sending to TIA Portal.";
+            return;
+        }
+
+        await ExecuteSendToTiaPortalAsync(SvgHmiXml, SelectedSymbol.Id, SelectedSymbol.Category);
+    }
+
+    [RelayCommand]
+    private async Task SendCadSelectionToTiaPortalAsync()
+    {
+        if (_loadedCad is null || _lastCadResult is null || _lastCadResult.Stats.OutputElementCount == 0)
+        {
+            StatusMessage = "Load a CAD file and select a block or box crop with geometry first.";
+            return;
+        }
+
+        try
+        {
+            string finalXml = BuildBoundCadSvgHmi(out string baseName, out _, out _);
+            await ExecuteSendToTiaPortalAsync(finalXml, baseName, "CAD");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"TIA Portal CAD deploy error: {ex.Message}";
+        }
+    }
+
+    private async Task ExecuteSendToTiaPortalAsync(string svgHmiXml, string symbolId, string? category)
+    {
+        ScadaTarget target = SelectedTarget.Target;
+        StatusMessage = $"Sending '{symbolId}.svghmi' to TIA Portal ({target}) — approve UAC if prompted...";
+
+        try
+        {
+            TiaPortalDeployOutcome outcome = await Task.Run(() =>
+                TiaPortalBridgeService.DeployWidget(svgHmiXml, target, symbolId, category));
+
+            StatusMessage = outcome.Message;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Send to TIA Portal failed: {ex.Message}";
         }
     }
 
@@ -1024,6 +1139,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SvgHmiDtdVersion dtd = SelectedDtdVersion;
         SymbolVault vault = _vault;
 
+        StateColorMap? customMap = SelectedStateMap is { IsStandardSequential: false } ? SelectedStateMap : null;
+
         var pack = new ProjectExportPack
         {
             PackId = sym.Id,
@@ -1031,13 +1148,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Target = target,
             ThemeId = theme.Id,
             DtdVersion = dtd,
+            CustomStateMap = customMap,
             SymbolIds = [sym.Id]
         };
 
         StatusMessage = $"Exporting '{sym.Id}' for {target}...";
         ScadaExportReport report = await Task.Run(() =>
             ScadaExportService.ExportSymbols(vault, [sym], pack, theme, outputDirectory, _renderer));
-        StatusMessage = $"Exported '{sym.Id}' for {report.Target}: {report.FilesWritten.Count} file(s) -> {report.OutputDirectory}";
+        string mapNote = customMap is not null
+            ? $" [{customMap.Name}: {customMap.GetDistinctColorGroups().Count} unique colors / {customMap.Rules.Count} rules]"
+            : string.Empty;
+        StatusMessage = $"Exported '{sym.Id}' for {report.Target}{mapNote}: {report.FilesWritten.Count} file(s) -> {report.OutputDirectory}";
         return report;
     }
 
@@ -1047,6 +1168,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ScadaTheme theme = SelectedTheme;
         SvgHmiDtdVersion dtd = SelectedDtdVersion;
         SymbolVault vault = _vault;
+        StateColorMap? customMap = SelectedStateMap is { IsStandardSequential: false } ? SelectedStateMap : null;
 
         ProjectExportPack pack = SelectedPack is not null
             ? new ProjectExportPack
@@ -1064,6 +1186,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 CitectBmpMode = SelectedPack.CitectBmpMode,
                 ChromaKeyHex = SelectedPack.ChromaKeyHex,
                 MatteBackgroundHex = SelectedPack.MatteBackgroundHex,
+                CustomStateMap = customMap ?? SelectedPack.CustomStateMap,
                 SymbolIds = [.. SelectedPack.SymbolIds]
             }
             : new ProjectExportPack
@@ -1073,6 +1196,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 Target = target,
                 ThemeId = theme.Id,
                 DtdVersion = dtd,
+                CustomStateMap = customMap,
                 SymbolIds = vault.Symbols.Select(s => s.Id).ToList()
             };
 
@@ -1087,7 +1211,57 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void SetState(string stateIndex)
     {
         if (int.TryParse(stateIndex, out int idx) && Enum.IsDefined(typeof(EquipmentState), idx))
+        {
+            SelectedStateValue = idx;
             SelectedState = (EquipmentState)idx;
+            UpdateSelectedStateBadge();
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyStateChip(StateChipItem? chip)
+    {
+        if (chip is null) return;
+
+        _suppressRefresh = true;
+        try
+        {
+            SelectedStateValue = chip.Value;
+            SelectedStateBadgeText = $"{chip.Value} {chip.Rule.Name}";
+
+            if (SelectedStateMap.IsStandardSequential && Enum.IsDefined(typeof(EquipmentState), chip.Value))
+            {
+                SelectedState = (EquipmentState)chip.Value;
+            }
+
+            string paramName = SelectedStateMap.ParameterName;
+            EditableParamItem? mapParam = Parameters.FirstOrDefault(p =>
+                p.Name.Equals(paramName, StringComparison.OrdinalIgnoreCase));
+            if (mapParam is not null)
+            {
+                mapParam.OverrideValue = chip.Value.ToString();
+            }
+            else if (HmiColor.TryParse(chip.Rule.NormalizedFillHex, out HmiColor c))
+            {
+                // For BodyColor/StrokeColor-bound widgets (like CAD imports), also reflect the clicked state color directly
+                EditableParamItem? directColorParam = Parameters.FirstOrDefault(p =>
+                    p.Name.Equals("BodyColor", StringComparison.OrdinalIgnoreCase) ||
+                    p.Name.Equals("StrokeColor", StringComparison.OrdinalIgnoreCase));
+                if (directColorParam is not null)
+                {
+                    directColorParam.OverrideValue = c.ToHmiHex();
+                    QuickBodyColorHex = c.ToHexRgb();
+                }
+            }
+        }
+        finally
+        {
+            _suppressRefresh = false;
+        }
+
+        RefreshSimulation(force: true);
+        string flashInfo = chip.Rule.Flashes ? $", Flashes ↔ {chip.Rule.FlashAltColorHex}" : string.Empty;
+        StatusMessage = $"Preview {SelectedStateMap.ParameterName} = {chip.Value} ({chip.Rule.Name}, {chip.Rule.NormalizedFillHex}, WinCC BGR {chip.Rule.WinCcColorRefBgr}{flashInfo}).";
     }
 
     [RelayCommand]
@@ -1280,6 +1454,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
         }
 
+        if (SelectedStateMap is not null &&
+            item.Name.Equals(SelectedStateMap.ParameterName, StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(item.OverrideValue, out int customVal))
+        {
+            SelectedStateValue = customVal;
+            UpdateSelectedStateBadge();
+        }
+
         RefreshSimulation();
     }
 
@@ -1309,13 +1491,81 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(SvgHmiXml)) return;
 
         HmiColor bg = HmiColor.TryParse(CanvasBgHex, out HmiColor c) ? c : HmiColor.FromRgb(214, 220, 226);
+        bool supportsRotation = SvgHmiXml.Contains("ParamProps.Rotation", StringComparison.Ordinal);
+        IReadOnlyList<int> rotations = supportsRotation ? EquipmentStateInfo.StandardRotations : [0];
+
+        if (SelectedStateMap is { IsStandardSequential: false, Rules.Count: > 0 } customMap)
+        {
+            string stateParamName = customMap.ParameterName;
+            bool bindsCustomParam = SvgHmiXml.Contains($"ParamProps.{stateParamName}", StringComparison.Ordinal);
+
+            foreach (StateColorRule rule in customMap.Rules)
+            {
+                foreach (int rot in rotations)
+                {
+                    var overrides = BuildCurrentOverrides();
+                    overrides[stateParamName] = RtpuValue.FromNumber(rule.Value);
+                    overrides["Rotation"] = RtpuValue.FromNumber(rot);
+
+                    if (!bindsCustomParam && HmiColor.TryParse(rule.NormalizedFillHex, out HmiColor rc))
+                    {
+                        RtpuValue colorVal = RtpuValue.FromColor(rc);
+                        overrides["BodyColor"] = colorVal;
+                        overrides["StrokeColor"] = colorVal;
+                        overrides["BasicColor"] = colorVal;
+                        overrides["State"] = RtpuValue.FromNumber(0);
+                        overrides["StoppedColor"] = colorVal;
+                        overrides["RunningColor"] = colorVal;
+                        overrides["FaultColor"] = colorVal;
+                        overrides["WarningColor"] = colorVal;
+                        overrides["ManualColor"] = colorVal;
+                        overrides["BypassColor"] = colorVal;
+                    }
+
+                    string evalSvg = RtpuSvgSimulator.EvaluateToStandardSvg(SvgHmiXml, overrides);
+                    var (bgra, w, h) = PreviewCitectNonAaBmp
+                        ? _renderer.RenderCitectPreviewBgra(evalSvg, 92, 92, CitectBmpMode.ChromaKeyNonAa, HmiColor.FromRgb(255, 0, 255))
+                        : _renderer.RenderBgra(evalSvg, 92, 92, bg);
+
+                    string flashSuffix = rule.Flashes ? " *" : string.Empty;
+                    string caption = supportsRotation
+                        ? $"{rule.Value} {rule.ShortCode}{flashSuffix} · {rot}°"
+                        : $"{rule.Value} {rule.Name}{flashSuffix}";
+
+                    MatrixTiles.Add(new MatrixTileItem(
+                        caption,
+                        BitmapHelper.FromBgra8888(bgra, w, h)));
+                }
+            }
+            return;
+        }
+
+        bool bindsStandardState = SvgHmiXml.Contains("ParamProps.State", StringComparison.Ordinal);
+
         foreach (EquipmentState st in EquipmentStateInfo.AllStates)
         {
-            foreach (int rot in EquipmentStateInfo.StandardRotations)
+            string stHex = st switch
+            {
+                EquipmentState.Running => SelectedTheme.RunningFill,
+                EquipmentState.Fault => SelectedTheme.FaultFill,
+                EquipmentState.Warning => SelectedTheme.WarningFill,
+                EquipmentState.Manual => SelectedTheme.ManualFill,
+                EquipmentState.Bypass => SelectedTheme.BypassFill,
+                _ => SelectedTheme.StoppedFill
+            };
+
+            foreach (int rot in rotations)
             {
                 var overrides = BuildCurrentOverrides();
                 overrides["State"] = RtpuValue.FromNumber((int)st);
                 overrides["Rotation"] = RtpuValue.FromNumber(rot);
+                if (!bindsStandardState && HmiColor.TryParse(stHex, out HmiColor sc))
+                {
+                    RtpuValue cv = RtpuValue.FromColor(sc);
+                    overrides["BodyColor"] = cv;
+                    overrides["StrokeColor"] = cv;
+                    overrides["BasicColor"] = cv;
+                }
 
                 string evalSvg = RtpuSvgSimulator.EvaluateToStandardSvg(SvgHmiXml, overrides);
                 var (bgra, w, h) = PreviewCitectNonAaBmp
@@ -1344,9 +1594,63 @@ public sealed partial class MainWindowViewModel : ObservableObject
         CanvasBgHex = value.CanvasBackground;
         if (Color.TryParse(value.CanvasBackground, out Color c))
             CanvasBackgroundBrush = new SolidColorBrush(c);
+
+        // Refresh Standard Sequential (0..5) swatch colors to follow the active theme
+        int seqIdx = -1;
+        for (int i = 0; i < AvailableStateMaps.Count; i++)
+        {
+            if (AvailableStateMaps[i].IsStandardSequential)
+            {
+                seqIdx = i;
+                break;
+            }
+        }
+        if (seqIdx >= 0)
+        {
+            bool wasSequentialSelected = SelectedStateMap?.IsStandardSequential == true;
+            StateColorMap refreshedSeq = StateColorMapRegistry.CreateSequential0To5(value);
+            AvailableStateMaps[seqIdx] = refreshedSeq;
+            if (wasSequentialSelected)
+                SelectedStateMap = refreshedSeq;
+        }
+
         ReloadSelectedSymbol();
         if (_loadedCad is not null && CadPreviewIsolatedOutput)
             RefreshCadOptimization(renderBitmapIfIsolated: true);
+    }
+
+    partial void OnSelectedStateMapChanged(StateColorMap value)
+    {
+        if (value is null) return;
+        RebuildQuickStateChips();
+        if (value.FindRule(SelectedStateValue) is null)
+            SelectedStateValue = value.FindRule(1) is not null ? 1 : value.DefaultValue;
+        UpdateSelectedStateBadge();
+        RefreshSimulation();
+    }
+
+    private void RebuildQuickStateChips()
+    {
+        if (SelectedStateMap is null) return;
+        QuickStateChips.Clear();
+        foreach (StateColorRule rule in SelectedStateMap.Rules)
+            QuickStateChips.Add(new StateChipItem(rule));
+
+        int uniqueColors = SelectedStateMap.GetDistinctColorGroups().Count;
+        StateMapSummaryText = $"{SelectedStateMap.Rules.Count} states · {uniqueColors} unique colors · ParamProps.{SelectedStateMap.ParameterName}";
+        BinderStateFillLabel = SelectedStateMap.IsStandardSequential
+            ? "State 0..5 Fill"
+            : $"{SelectedStateMap.ParameterName} Map Fill";
+        BinderStateStrokeLabel = SelectedStateMap.IsStandardSequential
+            ? "State 0..5 Stroke"
+            : $"{SelectedStateMap.ParameterName} Map Stroke";
+    }
+
+    private void UpdateSelectedStateBadge()
+    {
+        if (SelectedStateMap is null) return;
+        StateColorRule rule = SelectedStateMap.FindRule(SelectedStateValue) ?? SelectedStateMap.GetDefaultRule();
+        SelectedStateBadgeText = $"{rule.Value} {rule.Name}";
     }
 
     partial void OnSelectedDtdVersionChanged(SvgHmiDtdVersion value) => ReloadSelectedSymbol();
@@ -1543,6 +1847,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         // Apply dedicated simulator controls
         map["State"] = RtpuValue.FromNumber((int)SelectedState);
+        if (SelectedStateMap is { IsStandardSequential: false } customMap)
+        {
+            string mapParamName = customMap.ParameterName;
+            if (!map.ContainsKey(mapParamName))
+                map[mapParamName] = RtpuValue.FromNumber(SelectedStateValue);
+
+            // When previewing a standard 0..5 vault symbol under a custom bitmask map,
+            // colorize it using the active map rule so the live preview matches Faceplate exports.
+            bool bindsCustomParam = SvgHmiXml.Contains($"ParamProps.{mapParamName}", StringComparison.Ordinal);
+            bool hasDirectColorOverride = map.ContainsKey("BodyColor") || map.ContainsKey("StrokeColor");
+            if (!bindsCustomParam && !hasDirectColorOverride)
+            {
+                StateColorRule activeRule = customMap.FindRule(SelectedStateValue) ?? customMap.GetDefaultRule();
+                if (HmiColor.TryParse(activeRule.NormalizedFillHex, out HmiColor rc))
+                {
+                    RtpuValue cv = RtpuValue.FromColor(rc);
+                    map["BodyColor"] = cv;
+                    map["StrokeColor"] = cv;
+                    map["BasicColor"] = cv;
+                    map["State"] = RtpuValue.FromNumber(0);
+                    map["StoppedColor"] = cv;
+                    map["RunningColor"] = cv;
+                    map["FaultColor"] = cv;
+                    map["WarningColor"] = cv;
+                    map["ManualColor"] = cv;
+                    map["BypassColor"] = cv;
+                }
+            }
+        }
         map["Rotation"] = RtpuValue.FromNumber(SelectedRotation);
         map["FillLevel"] = RtpuValue.FromNumber(Math.Round(FillLevel));
         map["Position"] = RtpuValue.FromNumber(Math.Round(Position));

@@ -140,6 +140,49 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnLoadStateMapClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IReadOnlyList<IStorageFile> files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Load Custom State-Color Map (state-map.json)",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("State-Color Map JSON") { Patterns = ["*.json"] }
+            ]
+        });
+
+        string? path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { ViewModel.LoadCustomStateMapFile(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"State map load failed: {ex.Message}"; }
+        }
+    }
+
+    private async void OnSaveStateMapClick(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Active State-Color Map Template (state-map.json)",
+            SuggestedFileName = $"{ViewModel.SelectedStateMap.Id}.json",
+            DefaultExtension = "json",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("State-Color Map JSON") { Patterns = ["*.json"] }
+            ]
+        });
+
+        string? path = file?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try { ViewModel.SaveCurrentStateMapFile(path); }
+            catch (Exception ex) { ViewModel.StatusMessage = $"State map save failed: {ex.Message}"; }
+        }
+    }
+
     private async void OnExportSymbolClick(object? sender, RoutedEventArgs e)
     {
         if (ViewModel is null) return;

@@ -33,6 +33,7 @@ public readonly struct RtpuValue : IEquatable<RtpuValue>
     public static RtpuValue FromBool(bool v) => new(RtpuValueKind.Boolean, v ? 1.0 : 0.0, v, null);
     public static RtpuValue FromNumber(double v) => new(RtpuValueKind.Number, v, v != 0 && !double.IsNaN(v), null);
     public static RtpuValue FromUInt(uint v) => FromNumber(v);
+    public static RtpuValue FromColor(Themes.HmiColor c) => FromUInt(c.Argb);
     public static RtpuValue FromString(string? v) => v is null ? Null : new(RtpuValueKind.String, 0, v.Length > 0, v);
 
     public static RtpuValue ParseTyped(string? raw, string? hmiType)
